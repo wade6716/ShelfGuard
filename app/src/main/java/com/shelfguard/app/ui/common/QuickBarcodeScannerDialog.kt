@@ -69,8 +69,8 @@ import com.shelfguard.app.vision.BarcodeRoiCropper
 import com.shelfguard.app.vision.BarcodeScannerManager
 import com.shelfguard.app.vision.CameraScanConfig
 import com.shelfguard.app.vision.LocalBarcodeScannerManager
+import com.shelfguard.app.vision.SafeCameraExecutor
 import kotlinx.coroutines.delay
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -94,11 +94,14 @@ fun QuickBarcodeScannerDialog(
 
     var camera by remember { mutableStateOf<Camera?>(null) }
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
+    var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var imageAnalysisRef by remember { mutableStateOf<ImageAnalysis?>(null) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var isTorchOn by remember { mutableStateOf(false) }
 
-    val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
+    val cameraExecutor = remember { SafeCameraExecutor() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val isDisposed = remember { AtomicBoolean(false) }
     val hasEmitted = remember { AtomicBoolean(false) }
     val isProcessing = remember { AtomicBoolean(false) }
     val roiCropper = remember {
@@ -123,7 +126,21 @@ fun QuickBarcodeScannerDialog(
 
     DisposableEffect(Unit) {
         onDispose {
-            // Never close the shared singleton scanner; only shut down this dialog's executor.
+            // Never close the shared singleton scanner; orderly unbind + stop analyzer before shutting down executor.
+            isDisposed.set(true)
+            mainHandler.removeCallbacksAndMessages(null)
+            try {
+                imageAnalysisRef?.clearAnalyzer()
+            } catch (_: Throwable) {
+            }
+            try {
+                cameraProviderRef?.unbindAll()
+            } catch (_: Throwable) {
+            }
+            imageAnalysisRef = null
+            cameraProviderRef = null
+            camera = null
+            previewViewRef = null
             cameraExecutor.shutdown()
         }
     }
@@ -181,7 +198,15 @@ fun QuickBarcodeScannerDialog(
 
                         val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                         cameraProviderFuture.addListener({
-                            val cameraProvider = cameraProviderFuture.get()
+                            if (isDisposed.get()) return@addListener
+                            val cameraProvider = try {
+                                cameraProviderFuture.get()
+                            } catch (_: Exception) {
+                                return@addListener
+                            }
+                            if (isDisposed.get()) return@addListener
+                            cameraProviderRef = cameraProvider
+
                             val resolutionSelector = ResolutionSelector.Builder()
                                 .setResolutionStrategy(
                                     ResolutionStrategy(
@@ -215,7 +240,7 @@ fun QuickBarcodeScannerDialog(
                             )
                             val imageAnalysis = imageAnalysisBuilder.build().also { analysis ->
                                 analysis.setAnalyzer(cameraExecutor) { imageProxy ->
-                                    if (hasEmitted.get() || !isProcessing.compareAndSet(false, true)) {
+                                    if (isDisposed.get() || hasEmitted.get() || !isProcessing.compareAndSet(false, true)) {
                                         imageProxy.close()
                                         return@setAnalyzer
                                     }
@@ -230,6 +255,9 @@ fun QuickBarcodeScannerDialog(
                                     scannerManager.scanner.process(inputImage)
                                         .addOnCompleteListener(cameraExecutor) { task ->
                                             try {
+                                                if (isDisposed.get()) {
+                                                    return@addOnCompleteListener
+                                                }
                                                 val code = if (task.isSuccessful) {
                                                     task.result?.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue?.trim()
                                                 } else {
@@ -238,7 +266,9 @@ fun QuickBarcodeScannerDialog(
 
                                                 if (!code.isNullOrEmpty() && hasEmitted.compareAndSet(false, true)) {
                                                     mainHandler.post {
-                                                        onBarcodeScanned(code)
+                                                        if (!isDisposed.get()) {
+                                                            onBarcodeScanned(code)
+                                                        }
                                                     }
                                                 } else if (!hasEmitted.get()) {
                                                     val now = System.currentTimeMillis()
@@ -247,7 +277,9 @@ fun QuickBarcodeScannerDialog(
                                                     } else if (now - emptyStartMs >= 1200L && now - lastAfAssistMs >= 2000L) {
                                                         lastAfAssistMs = now
                                                         mainHandler.post {
-                                                            CameraScanConfig.triggerCenterFocus(camera, previewViewRef)
+                                                            if (!isDisposed.get()) {
+                                                                CameraScanConfig.triggerCenterFocus(camera, previewViewRef)
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -261,6 +293,7 @@ fun QuickBarcodeScannerDialog(
                                         }
                                 }
                             }
+                            imageAnalysisRef = imageAnalysis
 
                             try {
                                 cameraProvider.unbindAll()
@@ -272,7 +305,9 @@ fun QuickBarcodeScannerDialog(
                                 )
                                 camera = cam
                                 previewView.post {
-                                    CameraScanConfig.triggerCenterFocus(cam, previewView)
+                                    if (!isDisposed.get()) {
+                                        CameraScanConfig.triggerCenterFocus(cam, previewView)
+                                    }
                                 }
                             } catch (_: Exception) {}
                         }, ContextCompat.getMainExecutor(ctx))

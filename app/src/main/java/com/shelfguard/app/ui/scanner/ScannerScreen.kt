@@ -130,6 +130,7 @@ import com.shelfguard.app.vision.BarcodeScannerManager
 import com.shelfguard.app.vision.CameraScanConfig
 import com.shelfguard.app.vision.DualModeFrameAnalyzer
 import com.shelfguard.app.vision.OcrEngine
+import com.shelfguard.app.vision.SafeCameraExecutor
 import com.shelfguard.app.vision.ScanMode
 import kotlinx.coroutines.delay
 import java.io.File
@@ -138,8 +139,8 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 private val PRESET_SHELF_ZONES = listOf(
     "默认货架", "乳品冷柜", "饮料酒水", "休闲零食",
@@ -168,8 +169,11 @@ fun ScannerScreen(
 
     var camera by remember { mutableStateOf<Camera?>(null) }
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
+    var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var imageAnalysisRef by remember { mutableStateOf<ImageAnalysis?>(null) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var currentZoomRatio by remember { mutableFloatStateOf(1.0f) }
+    val isDisposed = remember { AtomicBoolean(false) }
 
     var isViewingProductImage by remember { mutableStateOf(false) }
     var isPhotoCaptureMode by remember { mutableStateOf(false) }
@@ -182,7 +186,7 @@ fun ScannerScreen(
     var showEditProductMetaDialog by remember { mutableStateOf(false) }
     val allProducts by viewModel.allProductsFlow.collectAsState(initial = emptyList())
 
-    val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
+    val cameraExecutor = remember { SafeCameraExecutor() }
 
     val analyzer = remember {
         DualModeFrameAnalyzer(
@@ -192,8 +196,12 @@ fun ScannerScreen(
             onBarcodeDetected = { barcode -> viewModel.onBarcodeScanned(barcode) },
             onBarcodeFrameCaptured = { barcode, frameBitmap -> viewModel.onBarcodeFrameCaptured(barcode, frameBitmap) },
             onDateDetected = { result, roiBitmap -> viewModel.onDateOcrDetected(result, roiBitmap) },
-            onBarcodeFocusAssistRequested = { CameraScanConfig.triggerCenterFocus(camera, previewViewRef) },
-            onDateFocusAssistRequested = { CameraScanConfig.triggerCenterFocus(camera, previewViewRef) }
+            onBarcodeFocusAssistRequested = {
+                if (!isDisposed.get()) CameraScanConfig.triggerCenterFocus(camera, previewViewRef)
+            },
+            onDateFocusAssistRequested = {
+                if (!isDisposed.get()) CameraScanConfig.triggerCenterFocus(camera, previewViewRef)
+            }
         )
     }
 
@@ -300,7 +308,20 @@ fun ScannerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            isDisposed.set(true)
             analyzer.close()
+            try {
+                imageAnalysisRef?.clearAnalyzer()
+            } catch (_: Throwable) {
+            }
+            try {
+                cameraProviderRef?.unbindAll()
+            } catch (_: Throwable) {
+            }
+            imageAnalysisRef = null
+            cameraProviderRef = null
+            camera = null
+            previewViewRef = null
             cameraExecutor.shutdown()
         }
     }
@@ -404,7 +425,15 @@ fun ScannerScreen(
 
                             val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                             cameraProviderFuture.addListener({
-                                val cameraProvider = cameraProviderFuture.get()
+                                if (isDisposed.get()) return@addListener
+                                val cameraProvider = try {
+                                    cameraProviderFuture.get()
+                                } catch (_: Exception) {
+                                    return@addListener
+                                }
+                                if (isDisposed.get()) return@addListener
+                                cameraProviderRef = cameraProvider
+
                                 val resolutionSelector = ResolutionSelector.Builder()
                                     .setResolutionStrategy(
                                         ResolutionStrategy(
@@ -436,6 +465,7 @@ fun ScannerScreen(
                                 val imageAnalysis = imageAnalysisBuilder.build().also {
                                     it.setAnalyzer(cameraExecutor, analyzer)
                                 }
+                                imageAnalysisRef = imageAnalysis
 
                                 try {
                                     cameraProvider.unbindAll()
@@ -448,7 +478,9 @@ fun ScannerScreen(
                                     cam.cameraControl.setZoomRatio(1.0f)
                                     camera = cam
                                     previewView.post {
-                                        CameraScanConfig.triggerCenterFocus(cam, previewView)
+                                        if (!isDisposed.get()) {
+                                            CameraScanConfig.triggerCenterFocus(cam, previewView)
+                                        }
                                     }
                                 } catch (_: Exception) {}
                             }, ContextCompat.getMainExecutor(ctx))

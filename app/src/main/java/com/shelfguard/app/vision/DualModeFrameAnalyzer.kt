@@ -61,6 +61,7 @@ class DualModeFrameAnalyzer(
     )
     private val isProcessingOcr = AtomicBoolean(false)
     private val isProcessingBarcode = AtomicBoolean(false)
+    private val isClosed = AtomicBoolean(false)
     private val barcodeScanGate = BarcodeScanGate(sameBarcodeCooldownMs = 500L)
     private val barcodeRoiCropper = BarcodeRoiCropper(
         horizontalKeepRatio = 0.94f,
@@ -81,6 +82,13 @@ class DualModeFrameAnalyzer(
 
     @OptIn(ExperimentalGetImage::class)
     override fun analyze(imageProxy: ImageProxy) {
+        if (isClosed.get()) {
+            try {
+                imageProxy.close()
+            } catch (_: Throwable) {
+            }
+            return
+        }
         when (currentMode) {
             ScanMode.BARCODE_MODE -> analyzeBarcode(imageProxy)
             ScanMode.DATE_OCR_MODE -> analyzeDateOcr(imageProxy)
@@ -112,6 +120,9 @@ class DualModeFrameAnalyzer(
         barcodeScannerManager.scanner.process(inputImage)
             .addOnCompleteListener(analyzerExecutor) { task ->
                 try {
+                    if (isClosed.get()) {
+                        return@addOnCompleteListener
+                    }
                     val detected = if (task.isSuccessful) {
                         task.result?.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
                     } else {
@@ -124,12 +135,18 @@ class DualModeFrameAnalyzer(
                         barcodeScanStartTimeMs = 0L
                         // Emit barcode immediately before bitmap conversion so beep & DB lookup start at 0ms.
                         mainHandler.post {
-                            onBarcodeDetected(accepted)
+                            if (!isClosed.get()) {
+                                onBarcodeDetected(accepted)
+                            }
                         }
 
                         val frameBitmap = captureScaledFrameBitmap(imageProxy, rotationDegrees)
                         if (frameBitmap != null) {
-                            onBarcodeFrameCaptured(accepted, frameBitmap)
+                            if (!isClosed.get()) {
+                                onBarcodeFrameCaptured(accepted, frameBitmap)
+                            } else if (!frameBitmap.isRecycled) {
+                                frameBitmap.recycle()
+                            }
                         }
                     } else if (currentMode == ScanMode.BARCODE_MODE && !barcodeScanGate.isLocked()) {
                         if (barcodeScanStartTimeMs == 0L) {
@@ -137,7 +154,9 @@ class DualModeFrameAnalyzer(
                         } else if (now - barcodeScanStartTimeMs >= 1200L && now - lastFocusAssistTimeMs >= 2000L) {
                             lastFocusAssistTimeMs = now
                             mainHandler.post {
-                                onBarcodeFocusAssistRequested()
+                                if (!isClosed.get()) {
+                                    onBarcodeFocusAssistRequested()
+                                }
                             }
                         }
                     }
@@ -191,10 +210,13 @@ class DualModeFrameAnalyzer(
         coroutineScope.launch {
             var transferredBitmap = false
             try {
-                if (currentMode != ScanMode.DATE_OCR_MODE) {
+                if (isClosed.get() || currentMode != ScanMode.DATE_OCR_MODE) {
                     return@launch
                 }
                 val ocrResult = ocrEngine.recognizeText(croppedBitmap)
+                if (isClosed.get() || currentMode != ScanMode.DATE_OCR_MODE) {
+                    return@launch
+                }
                 val parsed = ProductionDateParser.extractWithConfidence(ocrResult.lines, ocrResult.fullText)
                 val confirmed = dateOcrVoter.submitResult(parsed)
                 val now = System.currentTimeMillis()
@@ -204,7 +226,9 @@ class DualModeFrameAnalyzer(
                     ocrScanStartTimeMs = 0L
                     transferredBitmap = true
                     mainHandler.post {
-                        onDateDetected(confirmed, croppedBitmap)
+                        if (!isClosed.get()) {
+                            onDateDetected(confirmed, croppedBitmap)
+                        }
                     }
                 } else if (currentMode == ScanMode.DATE_OCR_MODE) {
                     if (ocrScanStartTimeMs == 0L) {
@@ -212,7 +236,9 @@ class DualModeFrameAnalyzer(
                     } else if (now - ocrScanStartTimeMs >= 1200L && now - lastOcrFocusAssistTimeMs >= 2000L) {
                         lastOcrFocusAssistTimeMs = now
                         mainHandler.post {
-                            onDateFocusAssistRequested()
+                            if (!isClosed.get()) {
+                                onDateFocusAssistRequested()
+                            }
                         }
                     }
                 }
@@ -235,6 +261,9 @@ class DualModeFrameAnalyzer(
     }
 
     fun close() {
+        isClosed.set(true)
+        currentMode = ScanMode.NONE
         coroutineScope.cancel()
+        mainHandler.removeCallbacksAndMessages(null)
     }
 }
