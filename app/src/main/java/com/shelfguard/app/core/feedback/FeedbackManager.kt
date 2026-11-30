@@ -98,6 +98,15 @@ class FeedbackManager @Inject constructor(
         vibrate(15)
     }
 
+    fun playOcrDetectedHint() {
+        if (_feedbackModeFlow.value != FeedbackMode.SILENT_VIBRATE) {
+            try {
+                toneGenerator?.startTone(ToneGenerator.TONE_PROP_PROMPT, 70)
+            } catch (_: Throwable) {}
+        }
+        vibrate(25)
+    }
+
     fun playBarcodeBeep() {
         val now = System.currentTimeMillis()
         if (now - lastBarcodeBeepTime < 450L) return

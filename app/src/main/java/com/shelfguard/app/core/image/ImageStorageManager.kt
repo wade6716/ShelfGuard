@@ -44,6 +44,7 @@ class ImageStorageManager @Inject constructor(
      */
     fun saveProductImage(barcode: String, bitmap: Bitmap): String {
         val destFile = File(imageDir, "${barcode}.webp")
+        val existedBefore = destFile.exists() && destFile.length() > 0
 
         val maxDimension = 800
         val width = bitmap.width
@@ -73,9 +74,11 @@ class ImageStorageManager @Inject constructor(
             scaledBitmap.recycle()
         }
 
-        try {
-            coil.Coil.imageLoader(context).memoryCache?.clear()
-        } catch (_: Throwable) {}
+        if (existedBefore) {
+            try {
+                coil.Coil.imageLoader(context).memoryCache?.clear()
+            } catch (_: Throwable) {}
+        }
 
         return "product_images/${destFile.name}"
     }

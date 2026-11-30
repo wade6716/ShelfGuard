@@ -1,7 +1,6 @@
 package com.shelfguard.app.ui.scanner
 
 import android.annotation.SuppressLint
-import android.hardware.camera2.CaptureRequest
 import android.util.Size
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -24,6 +23,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -95,6 +95,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -112,6 +113,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.shelfguard.app.core.feedback.FeedbackMode
 import com.shelfguard.app.core.util.ExpiryCalculator
+import com.shelfguard.app.core.util.OcrDateType
+import com.shelfguard.app.core.util.ParsedDateCandidate
 import com.shelfguard.app.data.local.entity.BatchWithProduct
 import com.shelfguard.app.data.local.entity.ProductEntity
 import com.shelfguard.app.data.local.entity.ShelfLifeUnit
@@ -123,6 +126,8 @@ import com.shelfguard.app.ui.theme.ExpiredRedContainer
 import com.shelfguard.app.ui.theme.PromoAmberText
 import com.shelfguard.app.ui.theme.ShelfGuardGreen
 import com.shelfguard.app.ui.theme.WarningOrange
+import com.shelfguard.app.vision.BarcodeScannerManager
+import com.shelfguard.app.vision.CameraScanConfig
 import com.shelfguard.app.vision.DualModeFrameAnalyzer
 import com.shelfguard.app.vision.OcrEngine
 import com.shelfguard.app.vision.ScanMode
@@ -130,6 +135,7 @@ import kotlinx.coroutines.delay
 import java.io.File
 import java.text.SimpleDateFormat
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -148,6 +154,7 @@ private val PRESET_SHELF_NOTES = listOf("底层", "端架", "堆头", "冷柜深
 fun ScannerScreen(
     viewModel: ScannerViewModel,
     ocrEngine: OcrEngine,
+    barcodeScannerManager: BarcodeScannerManager,
     hasCameraPermission: Boolean = true,
     onRequestCameraPermission: (() -> Unit)? = null,
     onOpenAppSettings: (() -> Unit)? = null,
@@ -180,8 +187,13 @@ fun ScannerScreen(
     val analyzer = remember {
         DualModeFrameAnalyzer(
             ocrEngine = ocrEngine,
-            onBarcodeDetected = { barcode, frameBitmap -> viewModel.onBarcodeScanned(barcode, frameBitmap) },
-            onDateDetected = { date, dateType -> viewModel.onDateOcrDetected(date, dateType) }
+            barcodeScannerManager = barcodeScannerManager,
+            analyzerExecutor = cameraExecutor,
+            onBarcodeDetected = { barcode -> viewModel.onBarcodeScanned(barcode) },
+            onBarcodeFrameCaptured = { barcode, frameBitmap -> viewModel.onBarcodeFrameCaptured(barcode, frameBitmap) },
+            onDateDetected = { result, roiBitmap -> viewModel.onDateOcrDetected(result, roiBitmap) },
+            onBarcodeFocusAssistRequested = { CameraScanConfig.triggerCenterFocus(camera, previewViewRef) },
+            onDateFocusAssistRequested = { CameraScanConfig.triggerCenterFocus(camera, previewViewRef) }
         )
     }
 
@@ -221,35 +233,56 @@ fun ScannerScreen(
         }
     }
 
-    LaunchedEffect(uiState.stage, isPhotoCaptureMode) {
+    LaunchedEffect(
+        uiState.stage,
+        uiState.pendingOcrConfirmation,
+        uiState.isOcrPausedForManualEdit,
+        isPhotoCaptureMode
+    ) {
         if (uiState.stage is WorkflowStage.IdleWaitBarcode) {
             isViewingProductImage = false
             isPhotoCaptureMode = false
             analyzer.resetVoter()
         }
 
+        val shouldPauseOcr = uiState.pendingOcrConfirmation != null || uiState.isOcrPausedForManualEdit
         analyzer.currentMode = if (isPhotoCaptureMode) {
             ScanMode.NONE
         } else {
             when (uiState.stage) {
                 is WorkflowStage.IdleWaitBarcode -> ScanMode.BARCODE_MODE
-                is WorkflowStage.WaitProdDate -> ScanMode.DATE_OCR_MODE
+                is WorkflowStage.WaitProdDate -> if (shouldPauseOcr) ScanMode.NONE else ScanMode.DATE_OCR_MODE
                 else -> ScanMode.NONE
             }
         }
 
-        if (uiState.stage is WorkflowStage.WaitProdDate && camera != null && previewViewRef != null && !isPhotoCaptureMode) {
-            val pv = previewViewRef ?: return@LaunchedEffect
-            val w = pv.width.toFloat()
-            val h = pv.height.toFloat()
-            if (w > 0 && h > 0) {
-                val factory = pv.meteringPointFactory
-                val centerPoint = factory.createPoint(w / 2f, h / 2f)
-                val action = FocusMeteringAction.Builder(centerPoint, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
-                    .setAutoCancelDuration(3, TimeUnit.SECONDS)
-                    .build()
-                camera?.cameraControl?.startFocusAndMetering(action)
-                focusPoint = Offset(w / 2f, h / 2f)
+        if (uiState.stage is WorkflowStage.WaitProdDate && !shouldPauseOcr) {
+            analyzer.resetVoter()
+        }
+
+        if (!isPhotoCaptureMode && camera != null && previewViewRef != null) {
+            when (uiState.stage) {
+                is WorkflowStage.IdleWaitBarcode -> {
+                    // Silently re-center AF so macro focus from date OCR doesn't linger on barcode return.
+                    CameraScanConfig.triggerCenterFocus(camera, previewViewRef)
+                }
+                is WorkflowStage.WaitProdDate -> {
+                    if (!shouldPauseOcr) {
+                        val pv = previewViewRef ?: return@LaunchedEffect
+                        val w = pv.width.toFloat()
+                        val h = pv.height.toFloat()
+                        if (w > 0 && h > 0) {
+                            val factory = pv.meteringPointFactory
+                            val centerPoint = factory.createPoint(w / 2f, h / 2f)
+                            val action = FocusMeteringAction.Builder(centerPoint, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+                                .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                                .build()
+                            camera?.cameraControl?.startFocusAndMetering(action)
+                            focusPoint = Offset(w / 2f, h / 2f)
+                        }
+                    }
+                }
+                else -> {}
             }
         }
     }
@@ -336,6 +369,11 @@ fun ScannerScreen(
                                     ViewGroup.LayoutParams.MATCH_PARENT
                                 )
                                 scaleType = PreviewView.ScaleType.FILL_CENTER
+                                addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                                    if (v.width > 0 && v.height > 0) {
+                                        analyzer.previewAspectRatio = v.width.toFloat() / v.height.toFloat()
+                                    }
+                                }
                             }
                             previewViewRef = previewView
 
@@ -377,12 +415,13 @@ fun ScannerScreen(
                                     .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
                                     .build()
 
+                                val capabilities = CameraScanConfig.queryBackCameraCapabilities(ctx)
+
                                 val previewBuilder = Preview.Builder().setResolutionSelector(resolutionSelector)
-                                Camera2Interop.Extender(previewBuilder).apply {
-                                    setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                                    setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
-                                    setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-                                }
+                                CameraScanConfig.applyScanCamera2Options(
+                                    Camera2Interop.Extender(previewBuilder),
+                                    capabilities
+                                )
                                 val preview = previewBuilder.build().also {
                                     it.setSurfaceProvider(previewView.surfaceProvider)
                                 }
@@ -390,9 +429,10 @@ fun ScannerScreen(
                                 val imageAnalysisBuilder = ImageAnalysis.Builder()
                                     .setResolutionSelector(resolutionSelector)
                                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                Camera2Interop.Extender(imageAnalysisBuilder).apply {
-                                    setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                                }
+                                CameraScanConfig.applyScanCamera2Options(
+                                    Camera2Interop.Extender(imageAnalysisBuilder),
+                                    capabilities
+                                )
                                 val imageAnalysis = imageAnalysisBuilder.build().also {
                                     it.setAnalyzer(cameraExecutor, analyzer)
                                 }
@@ -407,6 +447,9 @@ fun ScannerScreen(
                                     )
                                     cam.cameraControl.setZoomRatio(1.0f)
                                     camera = cam
+                                    previewView.post {
+                                        CameraScanConfig.triggerCenterFocus(cam, previewView)
+                                    }
                                 } catch (_: Exception) {}
                             }, ContextCompat.getMainExecutor(ctx))
 
@@ -434,8 +477,13 @@ fun ScannerScreen(
                                 val roiH = h * 0.40f
                                 val roiLeft = (w - roiW) / 2f
                                 val roiTop = (h - roiH) / 2f
+                                val boxColor = when {
+                                    uiState.pendingOcrConfirmation != null -> ShelfGuardGreen
+                                    uiState.isOcrPausedForManualEdit -> Color.LightGray.copy(alpha = 0.65f)
+                                    else -> Color(0xFFFFD600)
+                                }
                                 drawRoundRect(
-                                    color = Color(0xFFFFD600),
+                                    color = boxColor,
                                     topLeft = Offset(roiLeft, roiTop),
                                     size = androidx.compose.ui.geometry.Size(roiW, roiH),
                                     cornerRadius = CornerRadius(12.dp.toPx()),
@@ -607,6 +655,39 @@ fun ScannerScreen(
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                } else if (uiState.stage is WorkflowStage.WaitProdDate && uiState.undoSnackbarMessage == null) {
+                    val statusText = when {
+                        uiState.pendingOcrConfirmation != null -> "✓ 已识别日期，请在下方核对"
+                        uiState.isOcrPausedForManualEdit -> "手改中 · 点击恢复识日"
+                        else -> "将日期对准黄框自动识别"
+                    }
+                    val statusColor = when {
+                        uiState.pendingOcrConfirmation != null -> ShelfGuardGreen.copy(alpha = 0.88f)
+                        uiState.isOcrPausedForManualEdit -> MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
+                        else -> Color.Black.copy(alpha = 0.58f)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = statusColor,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 12.dp)
+                            .then(
+                                if (uiState.isOcrPausedForManualEdit) {
+                                    Modifier.clickable { viewModel.resumeDateOcr() }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    ) {
+                        Text(
+                            text = statusText,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -1025,52 +1106,62 @@ fun ScannerScreen(
                                         horizontalArrangement = Arrangement.Center,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        val modeLabel = if (uiState.isExpOnlyInputMode) "到期日" else "产日"
-                                        Text(
-                                            text = "[$modeLabel]: ",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = Color.Gray
-                                        )
-                                        val previewText = when {
-                                            uiState.typedDigits.isEmpty() -> "对准黄框 或 输入4位/6位日期"
-                                            uiState.typedDigits.length == 6 && uiState.typedDigits.startsWith("2") ->
-                                                "20${uiState.typedDigits.substring(0, 2)}-${uiState.typedDigits.substring(2, 4)}-${uiState.typedDigits.substring(4, 6)}"
-                                            uiState.typedDigits.length == 4 && !uiState.typedDigits.startsWith("2") ->
-                                                "${uiState.selectedYear}-${uiState.typedDigits.substring(0, 2)}-${uiState.typedDigits.substring(2, 4)}"
-                                            else -> uiState.typedDigits
-                                        }
-                                        Text(
-                                            text = previewText,
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            fontFamily = FontFamily.Monospace,
-                                            color = if (uiState.typedDigits.isNotEmpty())
-                                                MaterialTheme.colorScheme.primary
-                                            else
-                                                Color.Gray
-                                        )
-
-                                        val exp = uiState.livePreviewExpiry
-                                        val days = uiState.livePreviewDaysRemaining
-                                        if (exp != null && days != null) {
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            val previewColor = when {
-                                                days <= 0 -> ExpiredRed
-                                                days <= stage.product.warningDaysBefore -> WarningOrange
-                                                days <= stage.product.discountDaysBefore -> PromoAmberText
-                                                else -> ShelfGuardGreen
+                                        val pendingConf = uiState.pendingOcrConfirmation
+                                        if (pendingConf != null) {
+                                            Text(
+                                                text = "✓ 已识别，请在下方核对并确认录入",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = ShelfGuardGreen
+                                            )
+                                        } else {
+                                            val modeLabel = if (uiState.isExpOnlyInputMode) "到期日" else "产日"
+                                            Text(
+                                                text = "[$modeLabel]: ",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = Color.Gray
+                                            )
+                                            val previewText = when {
+                                                uiState.typedDigits.isEmpty() -> "对准黄框 或 输入4位/6位日期"
+                                                uiState.typedDigits.length == 6 && uiState.typedDigits.startsWith("2") ->
+                                                    "20${uiState.typedDigits.substring(0, 2)}-${uiState.typedDigits.substring(2, 4)}-${uiState.typedDigits.substring(4, 6)}"
+                                                uiState.typedDigits.length == 4 && !uiState.typedDigits.startsWith("2") ->
+                                                    "${uiState.selectedYear}-${uiState.typedDigits.substring(0, 2)}-${uiState.typedDigits.substring(2, 4)}"
+                                                else -> uiState.typedDigits
                                             }
-                                            Surface(
-                                                shape = RoundedCornerShape(6.dp),
-                                                color = previewColor.copy(alpha = 0.14f)
-                                            ) {
-                                                Text(
-                                                    text = if (days <= 0) "已超期${-days}天" else "到期${exp.monthValue}/${exp.dayOfMonth} · 剩${days}天",
-                                                    color = previewColor,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
+                                            Text(
+                                                text = previewText,
+                                                style = MaterialTheme.typography.titleLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = if (uiState.typedDigits.isNotEmpty())
+                                                    MaterialTheme.colorScheme.primary
+                                                else
+                                                    Color.Gray
+                                            )
+
+                                            val exp = uiState.livePreviewExpiry
+                                            val days = uiState.livePreviewDaysRemaining
+                                            if (exp != null && days != null) {
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                val previewColor = when {
+                                                    days <= 0 -> ExpiredRed
+                                                    days <= stage.product.warningDaysBefore -> WarningOrange
+                                                    days <= stage.product.discountDaysBefore -> PromoAmberText
+                                                    else -> ShelfGuardGreen
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = previewColor.copy(alpha = 0.14f)
+                                                ) {
+                                                    Text(
+                                                        text = if (days <= 0) "已超期${-days}天" else "到期${exp.monthValue}/${exp.dayOfMonth} · 剩${days}天",
+                                                        color = previewColor,
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1103,23 +1194,38 @@ fun ScannerScreen(
                             )
                         }
                         is WorkflowStage.WaitProdDate -> {
-                            KeypadActionZone(
-                                selectedYear = uiState.selectedYear,
-                                isExpMode = uiState.isExpOnlyInputMode,
-                                isContinuousMode = uiState.isContinuousBatchMode,
-                                lastCommittedDate = uiState.lastCommittedDate,
-                                selectedShelfNote = uiState.selectedShelfNote,
-                                onDigit = { viewModel.onKeypadDigit(it) },
-                                onBackspace = { viewModel.onKeypadBackspace() },
-                                onClear = { viewModel.onKeypadClear() },
-                                onToggleMode = { viewModel.toggleExpInputMode() },
-                                onToggleContinuous = { viewModel.toggleContinuousBatchMode() },
-                                onToggleShelfNote = { viewModel.toggleShelfNote(it) },
-                                onSelectYear = { viewModel.setSelectedYear(it) },
-                                onToday = { viewModel.onQuickDateToday() },
-                                onYesterday = { viewModel.onQuickDateYesterday() },
-                                onSameAsLast = { viewModel.onQuickDateSameAsLast() }
-                            )
+                            val pendingConfirmation = uiState.pendingOcrConfirmation
+                            val waitStage = uiState.stage as WorkflowStage.WaitProdDate
+                            if (pendingConfirmation != null) {
+                                OcrDateConfirmationPanel(
+                                    confirmation = pendingConfirmation,
+                                    product = waitStage.product,
+                                    onSelectCandidate = { viewModel.selectPendingOcrCandidate(it) },
+                                    onAdjustDays = { viewModel.adjustPendingOcrDateByDays(it) },
+                                    onToggleDateType = { isExp -> viewModel.setPendingOcrDateType(isExp) },
+                                    onRescan = { viewModel.dismissPendingOcrAndRescan() },
+                                    onEditManually = { viewModel.editPendingOcrDateManually() },
+                                    onConfirm = { viewModel.confirmPendingOcrDate() }
+                                )
+                            } else {
+                                KeypadActionZone(
+                                    selectedYear = uiState.selectedYear,
+                                    isExpMode = uiState.isExpOnlyInputMode,
+                                    isContinuousMode = uiState.isContinuousBatchMode,
+                                    lastCommittedDate = uiState.lastCommittedDate,
+                                    selectedShelfNote = uiState.selectedShelfNote,
+                                    onDigit = { viewModel.onKeypadDigit(it) },
+                                    onBackspace = { viewModel.onKeypadBackspace() },
+                                    onClear = { viewModel.onKeypadClear() },
+                                    onToggleMode = { viewModel.toggleExpInputMode() },
+                                    onToggleContinuous = { viewModel.toggleContinuousBatchMode() },
+                                    onToggleShelfNote = { viewModel.toggleShelfNote(it) },
+                                    onSelectYear = { viewModel.setSelectedYear(it) },
+                                    onToday = { viewModel.onQuickDateToday() },
+                                    onYesterday = { viewModel.onQuickDateYesterday() },
+                                    onSameAsLast = { viewModel.onQuickDateSameAsLast() }
+                                )
+                            }
                         }
                         else -> {
                             IdleThumbActionZone(
@@ -1800,6 +1906,284 @@ private fun QuickArchiveShelfLifeSelector(
                     Spacer(modifier = Modifier.width(3.dp))
                     Text(text = "自定义", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OcrDateConfirmationPanel(
+    confirmation: PendingOcrDateConfirmation,
+    product: ProductEntity,
+    onSelectCandidate: (ParsedDateCandidate) -> Unit,
+    onAdjustDays: (Long) -> Unit,
+    onToggleDateType: (Boolean) -> Unit,
+    onRescan: () -> Unit,
+    onEditManually: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val today = remember { LocalDate.now() }
+    val expiryDate = remember(confirmation.selectedDate, confirmation.isExpiryDate, product) {
+        if (confirmation.isExpiryDate) {
+            confirmation.selectedDate
+        } else {
+            ExpiryCalculator.calculateExpiryDate(
+                confirmation.selectedDate,
+                product.shelfLifeValue,
+                product.shelfLifeUnit
+            )
+        }
+    }
+    val daysRemaining = remember(expiryDate, today) {
+        ChronoUnit.DAYS.between(today, expiryDate)
+    }
+    val statusColor = when {
+        daysRemaining <= 0 -> ExpiredRed
+        daysRemaining <= product.warningDaysBefore -> WarningOrange
+        daysRemaining <= product.discountDaysBefore -> PromoAmberText
+        else -> ShelfGuardGreen
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        // 1. Cropped ink-jet ROI preview strip for immediate visual verification
+        val previewBmp = confirmation.roiPreviewBitmap
+        if (previewBmp != null && !previewBmp.isRecycled) {
+            val imageBitmap = remember(previewBmp) { previewBmp.asImageBitmap() }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF12161A)),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = "喷码原图对照",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Surface(
+                    shape = RoundedCornerShape(bottomEnd = 6.dp),
+                    color = Color.Black.copy(alpha = 0.65f),
+                    modifier = Modifier.align(Alignment.TopStart)
+                ) {
+                    Text(
+                        text = "喷码原图",
+                        color = Color.LightGray,
+                        fontSize = 9.sp,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
+
+        // 2. Dual-date candidate switcher (shown when both production & expiry dates are detected)
+        if (confirmation.candidates.size >= 2) {
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                lazyListItems(confirmation.candidates, key = { it.date.toString() }) { candidate ->
+                    val isSelected = candidate.date == confirmation.selectedDate
+                    val roleTag = when (candidate.dateType) {
+                        OcrDateType.PRODUCTION -> "产日"
+                        OcrDateType.EXPIRY -> "到期"
+                        OcrDateType.UNKNOWN -> "候选"
+                    }
+                    val chipAccent = if (candidate.dateType == OcrDateType.EXPIRY) WarningOrange else ShelfGuardGreen
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (isSelected) chipAccent else MaterialTheme.colorScheme.surfaceVariant,
+                        border = if (isSelected) null else BorderStroke(1.dp, chipAccent.copy(alpha = 0.4f)),
+                        modifier = Modifier.clickable { onSelectCandidate(candidate) }
+                    ) {
+                        Text(
+                            text = "${candidate.date} · $roleTag",
+                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. Large recognized date + quick -1/+1 day adjust
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = { onAdjustDays(-1) },
+                modifier = Modifier.height(36.dp),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+            ) {
+                Text("-1天", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = confirmation.selectedDate.toString(),
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    color = if (confirmation.isExpiryDate) WarningOrange else MaterialTheme.colorScheme.primary
+                )
+            }
+
+            OutlinedButton(
+                onClick = { onAdjustDays(1) },
+                modifier = Modifier.height(36.dp),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+            ) {
+                Text("+1天", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        // 4. Segmented [生产日期 | 到期日期] toggle + intelligent type hint
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(36.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (!confirmation.isExpiryDate) ShelfGuardGreen else Color.Transparent)
+                        .clickable { onToggleDateType(false) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "生产日期",
+                        fontSize = 13.sp,
+                        fontWeight = if (!confirmation.isExpiryDate) FontWeight.Bold else FontWeight.Medium,
+                        color = if (!confirmation.isExpiryDate) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (confirmation.isExpiryDate) WarningOrange else Color.Transparent)
+                        .clickable { onToggleDateType(true) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "到期日期",
+                        fontSize = 13.sp,
+                        fontWeight = if (confirmation.isExpiryDate) FontWeight.Bold else FontWeight.Medium,
+                        color = if (confirmation.isExpiryDate) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        if (!confirmation.typeHint.isNullOrBlank()) {
+            Text(
+                text = "💡 ${confirmation.typeHint}",
+                fontSize = 11.sp,
+                color = if (confirmation.isExpiryDate) WarningOrange else MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // 5. Real-time calculated expiry & remaining days banner
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = statusColor.copy(alpha = 0.13f),
+            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            val shelfDesc = if (confirmation.isExpiryDate || product.shelfLifeUnit == ShelfLifeUnit.EXP_ONLY) {
+                "直接按到期日录入"
+            } else {
+                val unitStr = when (product.shelfLifeUnit) {
+                    ShelfLifeUnit.DAY -> "天"
+                    ShelfLifeUnit.MONTH -> "个月"
+                    ShelfLifeUnit.YEAR -> "年"
+                    ShelfLifeUnit.EXP_ONLY -> ""
+                }
+                "保质期 ${product.shelfLifeValue}$unitStr"
+            }
+            val remainText = if (daysRemaining <= 0) "已超期 ${-daysRemaining} 天" else "剩 $daysRemaining 天"
+            Text(
+                text = "$shelfDesc → 到期 $expiryDate · $remainText",
+                color = statusColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.weight(1f, fill = false))
+
+        // 6. Thumb-friendly bottom action row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = onRescan,
+                modifier = Modifier
+                    .weight(0.85f)
+                    .height(44.dp),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp)
+            ) {
+                Text("重扫", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+            OutlinedButton(
+                onClick = onEditManually,
+                modifier = Modifier
+                    .weight(0.85f)
+                    .height(44.dp),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp)
+            ) {
+                Text("手改", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+            Button(
+                onClick = onConfirm,
+                modifier = Modifier
+                    .weight(1.5f)
+                    .height(44.dp),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = ShelfGuardGreen),
+                contentPadding = PaddingValues(horizontal = 8.dp)
+            ) {
+                Text("✓ 确认录入", fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
         }
     }

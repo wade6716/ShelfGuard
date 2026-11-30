@@ -23,6 +23,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -58,6 +59,8 @@ import com.shelfguard.app.ui.sync.SyncViewModel
 import com.shelfguard.app.ui.theme.ExpiredRed
 import com.shelfguard.app.ui.theme.ShelfGuardTheme
 import com.shelfguard.app.ui.update.UpdateDialog
+import com.shelfguard.app.vision.BarcodeScannerManager
+import com.shelfguard.app.vision.LocalBarcodeScannerManager
 import com.shelfguard.app.vision.OcrEngine
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,6 +81,9 @@ class MainActivity : ComponentActivity() {
     lateinit var ocrEngine: OcrEngine
 
     @Inject
+    lateinit var barcodeScannerManager: BarcodeScannerManager
+
+    @Inject
     lateinit var updateManager: AppUpdateManager
 
     @Inject
@@ -92,10 +98,14 @@ class MainActivity : ComponentActivity() {
 
         DailyExpiryCheckWorker.scheduleDailyMorningCheck(this)
         CloudSyncWorker.schedulePeriodic(this)
+        barcodeScannerManager.warmUp()
+        ocrEngine.warmUp()
 
         setContent {
             ShelfGuardTheme {
-                MainContent()
+                CompositionLocalProvider(LocalBarcodeScannerManager provides barcodeScannerManager) {
+                    MainContent()
+                }
             }
         }
     }
@@ -214,6 +224,7 @@ class MainActivity : ComponentActivity() {
                     ScannerScreen(
                         viewModel = scannerViewModel,
                         ocrEngine = ocrEngine,
+                        barcodeScannerManager = barcodeScannerManager,
                         hasCameraPermission = hasCameraPermission,
                         onRequestCameraPermission = {
                             permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))

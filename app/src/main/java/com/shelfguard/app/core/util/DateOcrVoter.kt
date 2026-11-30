@@ -4,15 +4,16 @@ import java.time.LocalDate
 
 /**
  * Sliding window multi-frame voter for OCR date stabilization.
- * For high-confidence anchor matches (e.g. explicitly labeled '生产日期 2025-10-15'),
- * passes through immediately.
- * For plain numeric matches, requires [requiredVotes] matching candidates within [windowSize] frames.
+ * When [allowHighConfidenceBypass] is true, high-confidence anchor matches pass immediately;
+ * when false (recommended for live camera OCR), ALL candidates must achieve [requiredVotes]
+ * consistent detections inside [windowSize] frames before being emitted.
  */
 class DateOcrVoter(
     private val windowSize: Int = 5,
-    private val requiredVotes: Int = 2
+    private val requiredVotes: Int = 2,
+    private val allowHighConfidenceBypass: Boolean = true
 ) {
-    private val window = ArrayDeque<Pair<LocalDate, OcrDateType>>(windowSize)
+    private val window = ArrayDeque<DateParseResult>(windowSize)
 
     @Synchronized
     fun submitCandidate(candidate: LocalDate?, isHighConfidence: Boolean = false): LocalDate? {
@@ -24,7 +25,7 @@ class DateOcrVoter(
     fun submitResult(result: DateParseResult?): DateParseResult? {
         if (result == null) return null
 
-        if (result.isHighConfidence) {
+        if (allowHighConfidenceBypass && result.isHighConfidence) {
             window.clear()
             return result
         }
@@ -32,15 +33,25 @@ class DateOcrVoter(
         if (window.size >= windowSize) {
             window.removeFirst()
         }
-        window.addLast(result.date to result.dateType)
+        window.addLast(result)
 
-        val counts = window.groupingBy { it.first }.eachCount()
+        val counts = window.groupingBy { it.date }.eachCount()
         val winnerEntry = counts.entries.firstOrNull { it.value >= requiredVotes } ?: return null
 
         val winningDate = winnerEntry.key
-        val winningType = window.lastOrNull { it.first == winningDate }?.second ?: OcrDateType.UNKNOWN
+        val winningResult = window
+            .filter { it.date == winningDate }
+            .maxWithOrNull(
+                compareBy<DateParseResult>(
+                    { it.alternativeCandidates.size },
+                    { if (it.dateType != OcrDateType.UNKNOWN) 1 else 0 },
+                    { if (it.isHighConfidence) 1 else 0 }
+                )
+            )
+            ?: result
+
         window.clear()
-        return DateParseResult(winningDate, isHighConfidence = false, dateType = winningType)
+        return winningResult
     }
 
     @Synchronized

@@ -1,15 +1,20 @@
 package com.shelfguard.app.ui.common
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Size
+import android.view.MotionEvent
 import android.view.ViewGroup
 import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
@@ -23,10 +28,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -49,8 +52,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
@@ -60,17 +65,21 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
-import com.google.mlkit.vision.barcode.BarcodeScannerOptions
-import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.common.InputImage
+import com.shelfguard.app.vision.BarcodeRoiCropper
+import com.shelfguard.app.vision.BarcodeScannerManager
+import com.shelfguard.app.vision.CameraScanConfig
+import com.shelfguard.app.vision.LocalBarcodeScannerManager
+import kotlinx.coroutines.delay
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Lightweight modal barcode scanner for quick lookup/verification in Dashboard, Batches, and Catalog.
+ * Reuses the singleton BarcodeScannerManager, Camera2 high-FPS/AF tuning, and ROI Y-plane cropper.
  */
-@OptIn(ExperimentalGetImage::class)
+@SuppressLint("ClickableViewAccessibility")
+@OptIn(ExperimentalGetImage::class, ExperimentalCamera2Interop::class)
 @Composable
 fun QuickBarcodeScannerDialog(
     title: String = "对准商品条码快速查找",
@@ -84,36 +93,37 @@ fun QuickBarcodeScannerDialog(
     }
 
     var camera by remember { mutableStateOf<Camera?>(null) }
+    var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
+    var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var isTorchOn by remember { mutableStateOf(false) }
 
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val hasEmitted = remember { AtomicBoolean(false) }
-    val scanner = remember {
-        BarcodeScanning.getClient(
-            BarcodeScannerOptions.Builder()
-                .setBarcodeFormats(
-                    Barcode.FORMAT_EAN_13,
-                    Barcode.FORMAT_EAN_8,
-                    Barcode.FORMAT_UPC_A,
-                    Barcode.FORMAT_UPC_E,
-                    Barcode.FORMAT_CODE_128,
-                    Barcode.FORMAT_CODE_39,
-                    Barcode.FORMAT_QR_CODE
-                )
-                .build()
-        )
+    val isProcessing = remember { AtomicBoolean(false) }
+    val roiCropper = remember {
+        BarcodeRoiCropper(horizontalKeepRatio = 0.92f, verticalKeepRatio = 0.60f)
+    }
+
+    val sharedScannerManager = LocalBarcodeScannerManager.current
+    val scannerManager = remember(sharedScannerManager) {
+        sharedScannerManager ?: BarcodeScannerManager().apply { warmUp() }
     }
 
     LaunchedEffect(isTorchOn, camera) {
         camera?.cameraControl?.enableTorch(isTorchOn)
     }
 
+    LaunchedEffect(focusPoint) {
+        if (focusPoint != null) {
+            delay(1500)
+            focusPoint = null
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
-            try {
-                scanner.close()
-            } catch (_: Throwable) {}
+            // Never close the shared singleton scanner; only shut down this dialog's executor.
             cameraExecutor.shutdown()
         }
     }
@@ -150,6 +160,25 @@ fun QuickBarcodeScannerDialog(
                             )
                             scaleType = PreviewView.ScaleType.FILL_CENTER
                         }
+                        previewViewRef = previewView
+
+                        previewView.setOnTouchListener { v, event ->
+                            if (event.action == MotionEvent.ACTION_UP) {
+                                val factory = previewView.meteringPointFactory
+                                val point = factory.createPoint(event.x, event.y)
+                                val action = FocusMeteringAction.Builder(
+                                    point,
+                                    FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                                )
+                                    .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                                    .build()
+                                camera?.cameraControl?.startFocusAndMetering(action)
+                                focusPoint = Offset(event.x, event.y)
+                                v.performClick()
+                            }
+                            true
+                        }
+
                         val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                         cameraProviderFuture.addListener({
                             val cameraProvider = cameraProviderFuture.get()
@@ -163,51 +192,88 @@ fun QuickBarcodeScannerDialog(
                                 .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
                                 .build()
 
-                            val preview = Preview.Builder()
-                                .setResolutionSelector(resolutionSelector)
-                                .build().also {
-                                    it.setSurfaceProvider(previewView.surfaceProvider)
-                                }
+                            val capabilities = CameraScanConfig.queryBackCameraCapabilities(ctx)
 
-                            val imageAnalysis = ImageAnalysis.Builder()
+                            val previewBuilder = Preview.Builder().setResolutionSelector(resolutionSelector)
+                            CameraScanConfig.applyScanCamera2Options(
+                                Camera2Interop.Extender(previewBuilder),
+                                capabilities
+                            )
+                            val preview = previewBuilder.build().also {
+                                it.setSurfaceProvider(previewView.surfaceProvider)
+                            }
+
+                            var emptyStartMs = 0L
+                            var lastAfAssistMs = 0L
+
+                            val imageAnalysisBuilder = ImageAnalysis.Builder()
                                 .setResolutionSelector(resolutionSelector)
                                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                .build().also { analysis ->
-                                    analysis.setAnalyzer(cameraExecutor) { imageProxy ->
-                                        val mediaImage = imageProxy.image
-                                        if (mediaImage == null || hasEmitted.get()) {
-                                            imageProxy.close()
-                                            return@setAnalyzer
-                                        }
-                                        val inputImage = InputImage.fromMediaImage(
-                                            mediaImage,
-                                            imageProxy.imageInfo.rotationDegrees
-                                        )
-                                        scanner.process(inputImage)
-                                            .addOnSuccessListener { barcodes ->
-                                                val code = barcodes.firstOrNull()?.rawValue?.trim()
+                            CameraScanConfig.applyScanCamera2Options(
+                                Camera2Interop.Extender(imageAnalysisBuilder),
+                                capabilities
+                            )
+                            val imageAnalysis = imageAnalysisBuilder.build().also { analysis ->
+                                analysis.setAnalyzer(cameraExecutor) { imageProxy ->
+                                    if (hasEmitted.get() || !isProcessing.compareAndSet(false, true)) {
+                                        imageProxy.close()
+                                        return@setAnalyzer
+                                    }
+
+                                    val inputImage = roiCropper.buildInputImage(imageProxy)
+                                    if (inputImage == null) {
+                                        isProcessing.set(false)
+                                        imageProxy.close()
+                                        return@setAnalyzer
+                                    }
+
+                                    scannerManager.scanner.process(inputImage)
+                                        .addOnCompleteListener(cameraExecutor) { task ->
+                                            try {
+                                                val code = if (task.isSuccessful) {
+                                                    task.result?.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue?.trim()
+                                                } else {
+                                                    null
+                                                }
+
                                                 if (!code.isNullOrEmpty() && hasEmitted.compareAndSet(false, true)) {
                                                     mainHandler.post {
                                                         onBarcodeScanned(code)
                                                     }
+                                                } else if (!hasEmitted.get()) {
+                                                    val now = System.currentTimeMillis()
+                                                    if (emptyStartMs == 0L) {
+                                                        emptyStartMs = now
+                                                    } else if (now - emptyStartMs >= 1200L && now - lastAfAssistMs >= 2000L) {
+                                                        lastAfAssistMs = now
+                                                        mainHandler.post {
+                                                            CameraScanConfig.triggerCenterFocus(camera, previewViewRef)
+                                                        }
+                                                    }
                                                 }
-                                            }
-                                            .addOnCompleteListener {
+                                            } finally {
                                                 try {
                                                     imageProxy.close()
-                                                } catch (_: Throwable) {}
+                                                } catch (_: Throwable) {
+                                                }
+                                                isProcessing.set(false)
                                             }
-                                    }
+                                        }
                                 }
+                            }
 
                             try {
                                 cameraProvider.unbindAll()
-                                camera = cameraProvider.bindToLifecycle(
+                                val cam = cameraProvider.bindToLifecycle(
                                     lifecycleOwner,
                                     CameraSelector.DEFAULT_BACK_CAMERA,
                                     preview,
                                     imageAnalysis
                                 )
+                                camera = cam
+                                previewView.post {
+                                    CameraScanConfig.triggerCenterFocus(cam, previewView)
+                                }
                             } catch (_: Exception) {}
                         }, ContextCompat.getMainExecutor(ctx))
                         previewView
@@ -224,6 +290,18 @@ fun QuickBarcodeScannerDialog(
                         end = Offset(w * 0.88f, h * 0.5f),
                         strokeWidth = 3.dp.toPx()
                     )
+
+                    focusPoint?.let { pt ->
+                        val boxSize = 64.dp.toPx()
+                        val half = boxSize / 2f
+                        drawRoundRect(
+                            color = Color(0xFFFFEB3B),
+                            topLeft = Offset(pt.x - half, pt.y - half),
+                            size = androidx.compose.ui.geometry.Size(boxSize, boxSize),
+                            cornerRadius = CornerRadius(8.dp.toPx()),
+                            style = Stroke(width = 2.dp.toPx())
+                        )
+                    }
                 }
             }
 

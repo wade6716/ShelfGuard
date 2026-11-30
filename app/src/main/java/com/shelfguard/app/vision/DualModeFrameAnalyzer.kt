@@ -8,19 +8,15 @@ import androidx.annotation.OptIn
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
-import com.google.mlkit.vision.barcode.BarcodeScannerOptions
-import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.common.InputImage
 import com.shelfguard.app.core.util.DateOcrVoter
-import com.shelfguard.app.core.util.OcrDateType
+import com.shelfguard.app.core.util.DateParseResult
 import com.shelfguard.app.core.util.ProductionDateParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import java.time.LocalDate
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
 enum class ScanMode {
@@ -31,42 +27,57 @@ enum class ScanMode {
 
 class DualModeFrameAnalyzer(
     private val ocrEngine: OcrEngine,
-    private val onBarcodeDetected: (String, Bitmap?) -> Unit,
-    private val onDateDetected: (LocalDate, OcrDateType) -> Unit
+    private val barcodeScannerManager: BarcodeScannerManager,
+    private val analyzerExecutor: Executor,
+    private val onBarcodeDetected: (String) -> Unit,
+    private val onBarcodeFrameCaptured: (String, Bitmap) -> Unit,
+    private val onDateDetected: (DateParseResult, Bitmap?) -> Unit,
+    private val onBarcodeFocusAssistRequested: () -> Unit = {},
+    private val onDateFocusAssistRequested: () -> Unit = {}
 ) : ImageAnalysis.Analyzer {
 
     private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
+    var previewAspectRatio: Float = 1.45f
+
+    @Volatile
     var currentMode: ScanMode = ScanMode.BARCODE_MODE
         set(value) {
             field = value
             dateOcrVoter.reset()
+            barcodeScanStartTimeMs = 0L
+            ocrScanStartTimeMs = 0L
             if (value == ScanMode.BARCODE_MODE) {
-                isBarcodeLocked.set(false)
+                barcodeScanGate.unlock()
             }
         }
 
-    private val dateOcrVoter = DateOcrVoter(windowSize = 4, requiredVotes = 2)
+    private val dateOcrVoter = DateOcrVoter(
+        windowSize = 5,
+        requiredVotes = 2,
+        allowHighConfidenceBypass = false
+    )
     private val isProcessingOcr = AtomicBoolean(false)
     private val isProcessingBarcode = AtomicBoolean(false)
-    private val isBarcodeLocked = AtomicBoolean(false)
-    private var lastBarcodeScannedTime = 0L
-
-    private val barcodeScanner = BarcodeScanning.getClient(
-        BarcodeScannerOptions.Builder()
-            .setBarcodeFormats(
-                Barcode.FORMAT_EAN_13,
-                Barcode.FORMAT_EAN_8,
-                Barcode.FORMAT_UPC_A,
-                Barcode.FORMAT_UPC_E,
-                Barcode.FORMAT_CODE_128,
-                Barcode.FORMAT_CODE_39,
-                Barcode.FORMAT_QR_CODE
-            )
-            .build()
+    private val barcodeScanGate = BarcodeScanGate(sameBarcodeCooldownMs = 500L)
+    private val barcodeRoiCropper = BarcodeRoiCropper(
+        horizontalKeepRatio = 0.94f,
+        verticalKeepRatio = 0.52f
     )
+
+    @Volatile
+    private var barcodeScanStartTimeMs: Long = 0L
+
+    @Volatile
+    private var lastFocusAssistTimeMs: Long = 0L
+
+    @Volatile
+    private var ocrScanStartTimeMs: Long = 0L
+
+    @Volatile
+    private var lastOcrFocusAssistTimeMs: Long = 0L
 
     @OptIn(ExperimentalGetImage::class)
     override fun analyze(imageProxy: ImageProxy) {
@@ -79,7 +90,7 @@ class DualModeFrameAnalyzer(
 
     @OptIn(ExperimentalGetImage::class)
     private fun analyzeBarcode(imageProxy: ImageProxy) {
-        if (isBarcodeLocked.get()) {
+        if (barcodeScanGate.isLocked()) {
             imageProxy.close()
             return
         }
@@ -89,53 +100,75 @@ class DualModeFrameAnalyzer(
             return
         }
 
-        val mediaImage = imageProxy.image
-        if (mediaImage == null) {
+        val inputImage = barcodeRoiCropper.buildInputImage(imageProxy)
+        if (inputImage == null) {
             isProcessingBarcode.set(false)
             imageProxy.close()
             return
         }
 
         val rotationDegrees = imageProxy.imageInfo.rotationDegrees
-        val inputImage = InputImage.fromMediaImage(mediaImage, rotationDegrees)
 
-        barcodeScanner.process(inputImage)
-            .addOnSuccessListener { barcodes ->
-                val detected = barcodes.firstOrNull()?.rawValue
-                val now = System.currentTimeMillis()
-                if (!detected.isNullOrBlank() && !isBarcodeLocked.get() && (now - lastBarcodeScannedTime > 800L)) {
-                    isBarcodeLocked.set(true)
-                    lastBarcodeScannedTime = now
-                    currentMode = ScanMode.NONE
-
-                    val frameBitmap = try {
-                        val bmp = imageProxy.toBitmap()
-                        val maxDim = 800f
-                        val origMax = maxOf(bmp.width, bmp.height).toFloat()
-                        val scale = if (origMax > maxDim) maxDim / origMax else 1.0f
-                        val matrix = Matrix().apply {
-                            if (rotationDegrees != 0) postRotate(rotationDegrees.toFloat())
-                            if (scale < 1.0f) postScale(scale, scale)
-                        }
-                        val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
-                        if (rotated != bmp) {
-                            bmp.recycle()
-                        }
-                        rotated
-                    } catch (_: Throwable) {
+        barcodeScannerManager.scanner.process(inputImage)
+            .addOnCompleteListener(analyzerExecutor) { task ->
+                try {
+                    val detected = if (task.isSuccessful) {
+                        task.result?.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
+                    } else {
                         null
                     }
-                    mainHandler.post {
-                        onBarcodeDetected(detected, frameBitmap)
+                    val now = System.currentTimeMillis()
+                    val accepted = barcodeScanGate.tryAcquire(detected, now)
+                    if (accepted != null) {
+                        currentMode = ScanMode.NONE
+                        barcodeScanStartTimeMs = 0L
+                        // Emit barcode immediately before bitmap conversion so beep & DB lookup start at 0ms.
+                        mainHandler.post {
+                            onBarcodeDetected(accepted)
+                        }
+
+                        val frameBitmap = captureScaledFrameBitmap(imageProxy, rotationDegrees)
+                        if (frameBitmap != null) {
+                            onBarcodeFrameCaptured(accepted, frameBitmap)
+                        }
+                    } else if (currentMode == ScanMode.BARCODE_MODE && !barcodeScanGate.isLocked()) {
+                        if (barcodeScanStartTimeMs == 0L) {
+                            barcodeScanStartTimeMs = now
+                        } else if (now - barcodeScanStartTimeMs >= 1200L && now - lastFocusAssistTimeMs >= 2000L) {
+                            lastFocusAssistTimeMs = now
+                            mainHandler.post {
+                                onBarcodeFocusAssistRequested()
+                            }
+                        }
                     }
+                } finally {
+                    try {
+                        imageProxy.close()
+                    } catch (_: Throwable) {
+                    }
+                    isProcessingBarcode.set(false)
                 }
             }
-            .addOnCompleteListener {
-                try {
-                    imageProxy.close()
-                } catch (_: Throwable) {}
-                isProcessingBarcode.set(false)
+    }
+
+    private fun captureScaledFrameBitmap(imageProxy: ImageProxy, rotationDegrees: Int): Bitmap? {
+        return try {
+            val bmp = imageProxy.toBitmap()
+            val maxDim = 800f
+            val origMax = maxOf(bmp.width, bmp.height).toFloat()
+            val scale = if (origMax > maxDim) maxDim / origMax else 1.0f
+            val matrix = Matrix().apply {
+                if (rotationDegrees != 0) postRotate(rotationDegrees.toFloat())
+                if (scale < 1.0f) postScale(scale, scale)
             }
+            val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+            if (rotated != bmp) {
+                bmp.recycle()
+            }
+            rotated
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun analyzeDateOcr(imageProxy: ImageProxy) {
@@ -144,7 +177,10 @@ class DualModeFrameAnalyzer(
             return
         }
 
-        val croppedBitmap = RoiBitmapCropper.cropCenterRoi(imageProxy)
+        val croppedBitmap = RoiBitmapCropper.cropCenterRoi(
+            imageProxy = imageProxy,
+            previewAspectRatio = previewAspectRatio
+        )
         imageProxy.close()
 
         if (croppedBitmap == null) {
@@ -153,19 +189,39 @@ class DualModeFrameAnalyzer(
         }
 
         coroutineScope.launch {
+            var transferredBitmap = false
             try {
+                if (currentMode != ScanMode.DATE_OCR_MODE) {
+                    return@launch
+                }
                 val ocrResult = ocrEngine.recognizeText(croppedBitmap)
                 val parsed = ProductionDateParser.extractWithConfidence(ocrResult.lines, ocrResult.fullText)
                 val confirmed = dateOcrVoter.submitResult(parsed)
+                val now = System.currentTimeMillis()
                 if (confirmed != null) {
+                    // Pause OCR immediately and transfer ROI preview bitmap for manual confirmation.
+                    currentMode = ScanMode.NONE
+                    ocrScanStartTimeMs = 0L
+                    transferredBitmap = true
                     mainHandler.post {
-                        onDateDetected(confirmed.date, confirmed.dateType)
+                        onDateDetected(confirmed, croppedBitmap)
+                    }
+                } else if (currentMode == ScanMode.DATE_OCR_MODE) {
+                    if (ocrScanStartTimeMs == 0L) {
+                        ocrScanStartTimeMs = now
+                    } else if (now - ocrScanStartTimeMs >= 1200L && now - lastOcrFocusAssistTimeMs >= 2000L) {
+                        lastOcrFocusAssistTimeMs = now
+                        mainHandler.post {
+                            onDateFocusAssistRequested()
+                        }
                     }
                 }
             } catch (_: Exception) {
                 // Ignore transient OCR exception
             } finally {
-                croppedBitmap.recycle()
+                if (!transferredBitmap && !croppedBitmap.isRecycled) {
+                    croppedBitmap.recycle()
+                }
                 isProcessingOcr.set(false)
             }
         }
@@ -173,13 +229,12 @@ class DualModeFrameAnalyzer(
 
     fun resetVoter() {
         dateOcrVoter.reset()
-        isBarcodeLocked.set(false)
+        barcodeScanGate.unlock()
+        barcodeScanStartTimeMs = 0L
+        ocrScanStartTimeMs = 0L
     }
 
     fun close() {
         coroutineScope.cancel()
-        try {
-            barcodeScanner.close()
-        } catch (_: Throwable) {}
     }
 }

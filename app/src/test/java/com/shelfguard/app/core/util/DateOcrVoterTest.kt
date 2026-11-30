@@ -80,4 +80,33 @@ class DateOcrVoterTest {
         assertEquals(prodDate, voted?.date)
         assertEquals(OcrDateType.PRODUCTION, voted?.dateType)
     }
+
+    @Test
+    fun testStrictTwoFrameVoteIgnoresHighConfidenceBypassAndPicksRichestResult() {
+        val strictVoter = DateOcrVoter(
+            windowSize = 5,
+            requiredVotes = 2,
+            allowHighConfidenceBypass = false
+        )
+        val prodDate = LocalDate.of(2026, 3, 1)
+        val expDate = LocalDate.of(2026, 9, 1)
+
+        // Frame 1: high-confidence single date -> must NOT bypass when allowHighConfidenceBypass = false
+        val first = DateParseResult(prodDate, isHighConfidence = true, dateType = OcrDateType.PRODUCTION)
+        assertNull(strictVoter.submitResult(first))
+
+        // Frame 2: same date WITH alternative expiry candidate -> confirms and returns the richer result
+        val second = DateParseResult(
+            date = prodDate,
+            isHighConfidence = true,
+            dateType = OcrDateType.PRODUCTION,
+            alternativeCandidates = listOf(
+                ParsedDateCandidate(prodDate, OcrDateType.PRODUCTION, true),
+                ParsedDateCandidate(expDate, OcrDateType.EXPIRY, true)
+            )
+        )
+        val confirmed = strictVoter.submitResult(second)
+        assertEquals(prodDate, confirmed?.date)
+        assertEquals(2, confirmed?.alternativeCandidates?.size)
+    }
 }
