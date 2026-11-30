@@ -86,6 +86,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -173,7 +174,26 @@ fun ScannerScreen(
     var imageAnalysisRef by remember { mutableStateOf<ImageAnalysis?>(null) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var currentZoomRatio by remember { mutableFloatStateOf(1.0f) }
+    var consecutiveAfFailures by remember { mutableIntStateOf(0) }
+    var showFocusHint by remember { mutableStateOf(false) }
+    var recommendedDistanceCm by remember { mutableIntStateOf(15) }
     val isDisposed = remember { AtomicBoolean(false) }
+
+    val handleFocusResult: (Boolean) -> Unit = remember {
+        { success ->
+            if (!isDisposed.get()) {
+                if (success) {
+                    consecutiveAfFailures = 0
+                    showFocusHint = false
+                } else {
+                    consecutiveAfFailures += 1
+                    if (consecutiveAfFailures >= 2) {
+                        showFocusHint = true
+                    }
+                }
+            }
+        }
+    }
 
     var isViewingProductImage by remember { mutableStateOf(false) }
     var isPhotoCaptureMode by remember { mutableStateOf(false) }
@@ -196,11 +216,25 @@ fun ScannerScreen(
             onBarcodeDetected = { barcode -> viewModel.onBarcodeScanned(barcode) },
             onBarcodeFrameCaptured = { barcode, frameBitmap -> viewModel.onBarcodeFrameCaptured(barcode, frameBitmap) },
             onDateDetected = { result, roiBitmap -> viewModel.onDateOcrDetected(result, roiBitmap) },
-            onBarcodeFocusAssistRequested = {
-                if (!isDisposed.get()) CameraScanConfig.triggerCenterFocus(camera, previewViewRef)
+            onBarcodeFocusAssistRequested = { resetBeforeFocus ->
+                if (!isDisposed.get()) {
+                    CameraScanConfig.triggerCenterFocus(
+                        camera = camera,
+                        previewView = previewViewRef,
+                        resetBeforeFocus = resetBeforeFocus,
+                        onResult = handleFocusResult
+                    )
+                }
             },
-            onDateFocusAssistRequested = {
-                if (!isDisposed.get()) CameraScanConfig.triggerCenterFocus(camera, previewViewRef)
+            onDateFocusAssistRequested = { resetBeforeFocus ->
+                if (!isDisposed.get()) {
+                    CameraScanConfig.triggerCenterFocus(
+                        camera = camera,
+                        previewView = previewViewRef,
+                        resetBeforeFocus = resetBeforeFocus,
+                        onResult = handleFocusResult
+                    )
+                }
             }
         )
     }
@@ -247,6 +281,9 @@ fun ScannerScreen(
         uiState.isOcrPausedForManualEdit,
         isPhotoCaptureMode
     ) {
+        consecutiveAfFailures = 0
+        showFocusHint = false
+
         if (uiState.stage is WorkflowStage.IdleWaitBarcode) {
             isViewingProductImage = false
             isPhotoCaptureMode = false
@@ -271,8 +308,13 @@ fun ScannerScreen(
         if (!isPhotoCaptureMode && camera != null && previewViewRef != null) {
             when (uiState.stage) {
                 is WorkflowStage.IdleWaitBarcode -> {
-                    // Silently re-center AF so macro focus from date OCR doesn't linger on barcode return.
-                    CameraScanConfig.triggerCenterFocus(camera, previewViewRef)
+                    // Reset any close macro focus from date OCR and run a clean center AF sweep.
+                    CameraScanConfig.triggerCenterFocus(
+                        camera = camera,
+                        previewView = previewViewRef,
+                        resetBeforeFocus = true,
+                        onResult = handleFocusResult
+                    )
                 }
                 is WorkflowStage.WaitProdDate -> {
                     if (!shouldPauseOcr) {
@@ -280,12 +322,13 @@ fun ScannerScreen(
                         val w = pv.width.toFloat()
                         val h = pv.height.toFloat()
                         if (w > 0 && h > 0) {
-                            val factory = pv.meteringPointFactory
-                            val centerPoint = factory.createPoint(w / 2f, h / 2f)
-                            val action = FocusMeteringAction.Builder(centerPoint, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
-                                .setAutoCancelDuration(3, TimeUnit.SECONDS)
-                                .build()
-                            camera?.cameraControl?.startFocusAndMetering(action)
+                            CameraScanConfig.triggerCenterFocus(
+                                camera = camera,
+                                previewView = pv,
+                                autoCancelSeconds = 3L,
+                                resetBeforeFocus = true,
+                                onResult = handleFocusResult
+                            )
                             focusPoint = Offset(w / 2f, h / 2f)
                         }
                     }
@@ -411,12 +454,17 @@ fun ScannerScreen(
                             previewView.setOnTouchListener { v, event ->
                                 scaleGestureDetector.onTouchEvent(event)
                                 if (event.action == MotionEvent.ACTION_UP && !scaleGestureDetector.isInProgress) {
+                                    analyzer.notifyManualFocusTriggered()
+                                    consecutiveAfFailures = 0
+                                    showFocusHint = false
                                     val factory = previewView.meteringPointFactory
                                     val point = factory.createPoint(event.x, event.y)
                                     val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
                                         .setAutoCancelDuration(3, TimeUnit.SECONDS)
                                         .build()
-                                    camera?.cameraControl?.startFocusAndMetering(action)
+                                    camera?.cameraControl?.startFocusAndMetering(action)?.let { future ->
+                                        CameraScanConfig.attachFocusResultListener(future, ctx, handleFocusResult)
+                                    }
                                     focusPoint = Offset(event.x, event.y)
                                     v.performClick()
                                 }
@@ -445,6 +493,7 @@ fun ScannerScreen(
                                     .build()
 
                                 val capabilities = CameraScanConfig.queryBackCameraCapabilities(ctx)
+                                recommendedDistanceCm = capabilities.recommendedMinDistanceCm()
 
                                 val previewBuilder = Preview.Builder().setResolutionSelector(resolutionSelector)
                                 CameraScanConfig.applyScanCamera2Options(
@@ -479,7 +528,7 @@ fun ScannerScreen(
                                     camera = cam
                                     previewView.post {
                                         if (!isDisposed.get()) {
-                                            CameraScanConfig.triggerCenterFocus(cam, previewView)
+                                            CameraScanConfig.triggerCenterFocus(cam, previewView, onResult = handleFocusResult)
                                         }
                                     }
                                 } catch (_: Exception) {}
@@ -671,6 +720,30 @@ fun ScannerScreen(
                         contentDescription = "手电筒开关",
                         tint = if (uiState.isTorchOn) Color(0xFFFFD600) else Color.White
                     )
+                }
+
+                if (showFocusHint &&
+                    !isPhotoCaptureMode &&
+                    uiState.undoSnackbarMessage == null &&
+                    uiState.pendingOcrConfirmation == null &&
+                    (uiState.stage is WorkflowStage.IdleWaitBarcode || uiState.stage is WorkflowStage.WaitProdDate)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xCC92400E),
+                        border = BorderStroke(1.dp, Color(0xFFFFD600).copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = "未对上焦，请移远至约${recommendedDistanceCm}cm或点画面重对焦",
+                            color = Color.White,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                 }
 
                 if (isPhotoCaptureMode) {

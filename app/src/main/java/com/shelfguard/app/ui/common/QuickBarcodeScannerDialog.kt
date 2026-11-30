@@ -3,6 +3,7 @@ package com.shelfguard.app.ui.common
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
+import android.graphics.ImageFormat
 import android.os.Handler
 import android.os.Looper
 import android.util.Size
@@ -22,6 +23,7 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,6 +71,8 @@ import androidx.core.content.ContextCompat
 import com.shelfguard.app.vision.BarcodeRoiCropper
 import com.shelfguard.app.vision.BarcodeScannerManager
 import com.shelfguard.app.vision.CameraScanConfig
+import com.shelfguard.app.vision.FocusBlurDetector
+import com.shelfguard.app.vision.FocusTriggerDecision
 import com.shelfguard.app.vision.LocalBarcodeScannerManager
 import com.shelfguard.app.vision.SafeCameraExecutor
 import kotlinx.coroutines.delay
@@ -98,14 +103,34 @@ fun QuickBarcodeScannerDialog(
     var imageAnalysisRef by remember { mutableStateOf<ImageAnalysis?>(null) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var isTorchOn by remember { mutableStateOf(false) }
+    var consecutiveAfFailures by remember { mutableIntStateOf(0) }
+    var showFocusHint by remember { mutableStateOf(false) }
+    var recommendedDistanceCm by remember { mutableIntStateOf(15) }
 
     val cameraExecutor = remember { SafeCameraExecutor() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val isDisposed = remember { AtomicBoolean(false) }
     val hasEmitted = remember { AtomicBoolean(false) }
     val isProcessing = remember { AtomicBoolean(false) }
+    val focusDetector = remember { FocusBlurDetector() }
     val roiCropper = remember {
         BarcodeRoiCropper(horizontalKeepRatio = 0.92f, verticalKeepRatio = 0.60f)
+    }
+
+    val handleFocusResult: (Boolean) -> Unit = remember {
+        { success ->
+            if (!isDisposed.get()) {
+                if (success) {
+                    consecutiveAfFailures = 0
+                    showFocusHint = false
+                } else {
+                    consecutiveAfFailures += 1
+                    if (consecutiveAfFailures >= 2) {
+                        showFocusHint = true
+                    }
+                }
+            }
+        }
     }
 
     val sharedScannerManager = LocalBarcodeScannerManager.current
@@ -181,6 +206,9 @@ fun QuickBarcodeScannerDialog(
 
                         previewView.setOnTouchListener { v, event ->
                             if (event.action == MotionEvent.ACTION_UP) {
+                                focusDetector.noteManualFocus()
+                                consecutiveAfFailures = 0
+                                showFocusHint = false
                                 val factory = previewView.meteringPointFactory
                                 val point = factory.createPoint(event.x, event.y)
                                 val action = FocusMeteringAction.Builder(
@@ -189,7 +217,9 @@ fun QuickBarcodeScannerDialog(
                                 )
                                     .setAutoCancelDuration(3, TimeUnit.SECONDS)
                                     .build()
-                                camera?.cameraControl?.startFocusAndMetering(action)
+                                camera?.cameraControl?.startFocusAndMetering(action)?.let { future ->
+                                    CameraScanConfig.attachFocusResultListener(future, ctx, handleFocusResult)
+                                }
                                 focusPoint = Offset(event.x, event.y)
                                 v.performClick()
                             }
@@ -218,6 +248,7 @@ fun QuickBarcodeScannerDialog(
                                 .build()
 
                             val capabilities = CameraScanConfig.queryBackCameraCapabilities(ctx)
+                            recommendedDistanceCm = capabilities.recommendedMinDistanceCm()
 
                             val previewBuilder = Preview.Builder().setResolutionSelector(resolutionSelector)
                             CameraScanConfig.applyScanCamera2Options(
@@ -227,9 +258,6 @@ fun QuickBarcodeScannerDialog(
                             val preview = previewBuilder.build().also {
                                 it.setSurfaceProvider(previewView.surfaceProvider)
                             }
-
-                            var emptyStartMs = 0L
-                            var lastAfAssistMs = 0L
 
                             val imageAnalysisBuilder = ImageAnalysis.Builder()
                                 .setResolutionSelector(resolutionSelector)
@@ -243,6 +271,19 @@ fun QuickBarcodeScannerDialog(
                                     if (isDisposed.get() || hasEmitted.get() || !isProcessing.compareAndSet(false, true)) {
                                         imageProxy.close()
                                         return@setAnalyzer
+                                    }
+
+                                    val focusMetrics = if (imageProxy.format == ImageFormat.YUV_420_888 && imageProxy.planes.isNotEmpty()) {
+                                        val yPlane = imageProxy.planes[0]
+                                        FocusBlurDetector.sampleYPlaneMetrics(
+                                            yBuffer = yPlane.buffer,
+                                            rowStride = yPlane.rowStride,
+                                            pixelStride = yPlane.pixelStride,
+                                            width = imageProxy.width,
+                                            height = imageProxy.height
+                                        )
+                                    } else {
+                                        null
                                     }
 
                                     val inputImage = roiCropper.buildInputImage(imageProxy)
@@ -265,20 +306,25 @@ fun QuickBarcodeScannerDialog(
                                                 }
 
                                                 if (!code.isNullOrEmpty() && hasEmitted.compareAndSet(false, true)) {
+                                                    focusDetector.reset()
                                                     mainHandler.post {
                                                         if (!isDisposed.get()) {
+                                                            showFocusHint = false
                                                             onBarcodeScanned(code)
                                                         }
                                                     }
                                                 } else if (!hasEmitted.get()) {
-                                                    val now = System.currentTimeMillis()
-                                                    if (emptyStartMs == 0L) {
-                                                        emptyStartMs = now
-                                                    } else if (now - emptyStartMs >= 1200L && now - lastAfAssistMs >= 2000L) {
-                                                        lastAfAssistMs = now
+                                                    val decision = focusDetector.evaluateFrame(focusMetrics)
+                                                    if (decision != FocusTriggerDecision.NONE) {
+                                                        val resetBeforeFocus = decision == FocusTriggerDecision.TRIGGER_RESET_AND_SWEEP
                                                         mainHandler.post {
                                                             if (!isDisposed.get()) {
-                                                                CameraScanConfig.triggerCenterFocus(camera, previewViewRef)
+                                                                CameraScanConfig.triggerCenterFocus(
+                                                                    camera = camera,
+                                                                    previewView = previewViewRef,
+                                                                    resetBeforeFocus = resetBeforeFocus,
+                                                                    onResult = handleFocusResult
+                                                                )
                                                             }
                                                         }
                                                     }
@@ -306,7 +352,7 @@ fun QuickBarcodeScannerDialog(
                                 camera = cam
                                 previewView.post {
                                     if (!isDisposed.get()) {
-                                        CameraScanConfig.triggerCenterFocus(cam, previewView)
+                                        CameraScanConfig.triggerCenterFocus(cam, previewView, onResult = handleFocusResult)
                                     }
                                 }
                             } catch (_: Exception) {}
@@ -367,6 +413,25 @@ fun QuickBarcodeScannerDialog(
                     modifier = Modifier.background(Color.Black.copy(alpha = 0.65f), CircleShape)
                 ) {
                     Icon(Icons.Default.Close, contentDescription = "关闭", tint = Color.White)
+                }
+            }
+
+            if (hasPermission && showFocusHint) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xCC92400E),
+                    border = BorderStroke(1.dp, Color(0xFFFFD600).copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 28.dp)
+                ) {
+                    Text(
+                        text = "未对上焦，请移远至约${recommendedDistanceCm}cm或点画面重对焦",
+                        color = Color.White,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
                 }
             }
 

@@ -1,6 +1,7 @@
 package com.shelfguard.app.vision
 
 import android.graphics.Bitmap
+import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.os.Handler
 import android.os.Looper
@@ -32,8 +33,8 @@ class DualModeFrameAnalyzer(
     private val onBarcodeDetected: (String) -> Unit,
     private val onBarcodeFrameCaptured: (String, Bitmap) -> Unit,
     private val onDateDetected: (DateParseResult, Bitmap?) -> Unit,
-    private val onBarcodeFocusAssistRequested: () -> Unit = {},
-    private val onDateFocusAssistRequested: () -> Unit = {}
+    private val onBarcodeFocusAssistRequested: (resetBeforeFocus: Boolean) -> Unit = {},
+    private val onDateFocusAssistRequested: (resetBeforeFocus: Boolean) -> Unit = {}
 ) : ImageAnalysis.Analyzer {
 
     private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -47,8 +48,8 @@ class DualModeFrameAnalyzer(
         set(value) {
             field = value
             dateOcrVoter.reset()
-            barcodeScanStartTimeMs = 0L
-            ocrScanStartTimeMs = 0L
+            barcodeFocusDetector.reset()
+            ocrFocusDetector.reset()
             if (value == ScanMode.BARCODE_MODE) {
                 barcodeScanGate.unlock()
             }
@@ -67,18 +68,8 @@ class DualModeFrameAnalyzer(
         horizontalKeepRatio = 0.94f,
         verticalKeepRatio = 0.52f
     )
-
-    @Volatile
-    private var barcodeScanStartTimeMs: Long = 0L
-
-    @Volatile
-    private var lastFocusAssistTimeMs: Long = 0L
-
-    @Volatile
-    private var ocrScanStartTimeMs: Long = 0L
-
-    @Volatile
-    private var lastOcrFocusAssistTimeMs: Long = 0L
+    private val barcodeFocusDetector = FocusBlurDetector()
+    private val ocrFocusDetector = FocusBlurDetector()
 
     @OptIn(ExperimentalGetImage::class)
     override fun analyze(imageProxy: ImageProxy) {
@@ -108,6 +99,7 @@ class DualModeFrameAnalyzer(
             return
         }
 
+        val focusMetrics = sampleFocusMetrics(imageProxy)
         val inputImage = barcodeRoiCropper.buildInputImage(imageProxy)
         if (inputImage == null) {
             isProcessingBarcode.set(false)
@@ -132,7 +124,7 @@ class DualModeFrameAnalyzer(
                     val accepted = barcodeScanGate.tryAcquire(detected, now)
                     if (accepted != null) {
                         currentMode = ScanMode.NONE
-                        barcodeScanStartTimeMs = 0L
+                        barcodeFocusDetector.reset()
                         // Emit barcode immediately before bitmap conversion so beep & DB lookup start at 0ms.
                         mainHandler.post {
                             if (!isClosed.get()) {
@@ -149,13 +141,12 @@ class DualModeFrameAnalyzer(
                             }
                         }
                     } else if (currentMode == ScanMode.BARCODE_MODE && !barcodeScanGate.isLocked()) {
-                        if (barcodeScanStartTimeMs == 0L) {
-                            barcodeScanStartTimeMs = now
-                        } else if (now - barcodeScanStartTimeMs >= 1200L && now - lastFocusAssistTimeMs >= 2000L) {
-                            lastFocusAssistTimeMs = now
+                        val decision = barcodeFocusDetector.evaluateFrame(focusMetrics, now)
+                        if (decision != FocusTriggerDecision.NONE) {
+                            val reset = decision == FocusTriggerDecision.TRIGGER_RESET_AND_SWEEP
                             mainHandler.post {
                                 if (!isClosed.get()) {
-                                    onBarcodeFocusAssistRequested()
+                                    onBarcodeFocusAssistRequested(reset)
                                 }
                             }
                         }
@@ -196,6 +187,7 @@ class DualModeFrameAnalyzer(
             return
         }
 
+        val focusMetrics = sampleFocusMetrics(imageProxy)
         val croppedBitmap = RoiBitmapCropper.cropCenterRoi(
             imageProxy = imageProxy,
             previewAspectRatio = previewAspectRatio
@@ -223,7 +215,7 @@ class DualModeFrameAnalyzer(
                 if (confirmed != null) {
                     // Pause OCR immediately and transfer ROI preview bitmap for manual confirmation.
                     currentMode = ScanMode.NONE
-                    ocrScanStartTimeMs = 0L
+                    ocrFocusDetector.reset()
                     transferredBitmap = true
                     mainHandler.post {
                         if (!isClosed.get()) {
@@ -231,13 +223,12 @@ class DualModeFrameAnalyzer(
                         }
                     }
                 } else if (currentMode == ScanMode.DATE_OCR_MODE) {
-                    if (ocrScanStartTimeMs == 0L) {
-                        ocrScanStartTimeMs = now
-                    } else if (now - ocrScanStartTimeMs >= 1200L && now - lastOcrFocusAssistTimeMs >= 2000L) {
-                        lastOcrFocusAssistTimeMs = now
+                    val decision = ocrFocusDetector.evaluateFrame(focusMetrics, now)
+                    if (decision != FocusTriggerDecision.NONE) {
+                        val reset = decision == FocusTriggerDecision.TRIGGER_RESET_AND_SWEEP
                         mainHandler.post {
                             if (!isClosed.get()) {
-                                onDateFocusAssistRequested()
+                                onDateFocusAssistRequested(reset)
                             }
                         }
                     }
@@ -253,11 +244,30 @@ class DualModeFrameAnalyzer(
         }
     }
 
+    private fun sampleFocusMetrics(imageProxy: ImageProxy): FrameFocusMetrics? {
+        if (imageProxy.format != ImageFormat.YUV_420_888 || imageProxy.planes.isEmpty()) {
+            return null
+        }
+        val yPlane = imageProxy.planes[0]
+        return FocusBlurDetector.sampleYPlaneMetrics(
+            yBuffer = yPlane.buffer,
+            rowStride = yPlane.rowStride,
+            pixelStride = yPlane.pixelStride,
+            width = imageProxy.width,
+            height = imageProxy.height
+        )
+    }
+
+    fun notifyManualFocusTriggered() {
+        barcodeFocusDetector.noteManualFocus()
+        ocrFocusDetector.noteManualFocus()
+    }
+
     fun resetVoter() {
         dateOcrVoter.reset()
         barcodeScanGate.unlock()
-        barcodeScanStartTimeMs = 0L
-        ocrScanStartTimeMs = 0L
+        barcodeFocusDetector.reset()
+        ocrFocusDetector.reset()
     }
 
     fun close() {
