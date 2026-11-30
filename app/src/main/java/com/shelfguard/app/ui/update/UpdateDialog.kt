@@ -1,15 +1,14 @@
 package com.shelfguard.app.ui.update
 
-import android.content.Intent
-import android.net.Uri
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -29,19 +27,25 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shelfguard.app.core.update.AppUpdateInfo
+import com.shelfguard.app.core.update.UpdateDownloadChannel
 import com.shelfguard.app.core.update.UpdateUiState
 import com.shelfguard.app.ui.theme.ExpiredRed
 import com.shelfguard.app.ui.theme.ShelfGuardGreen
@@ -51,13 +55,19 @@ import java.util.Locale
 @Composable
 fun UpdateDialog(
     updateUiState: UpdateUiState,
-    onStartDownload: (AppUpdateInfo) -> Unit,
+    onStartDownload: (AppUpdateInfo, UpdateDownloadChannel) -> Unit,
     onInstallApk: (File) -> Unit,
     onDismiss: () -> Unit
 ) {
     when (updateUiState) {
         is UpdateUiState.UpdateAvailable -> {
             val info = updateUiState.updateInfo
+            var selectedChannel by remember(info.versionName) {
+                mutableStateOf(
+                    if (info.supabaseDownloadUrl.isNotBlank()) UpdateDownloadChannel.SUPABASE
+                    else UpdateDownloadChannel.GITHUB
+                )
+            }
             AlertDialog(
                 onDismissRequest = onDismiss,
                 icon = {
@@ -88,6 +98,7 @@ fun UpdateDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
                             .padding(vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -104,7 +115,7 @@ fun UpdateDialog(
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(160.dp)
+                                .heightIn(min = 80.dp, max = 140.dp)
                         ) {
                             Column(
                                 modifier = Modifier
@@ -119,11 +130,68 @@ fun UpdateDialog(
                                 )
                             }
                         }
+
+                        if (info.hasMultipleSources) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "选择下载来源",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                UpdateDownloadChannel.values().forEach { channel ->
+                                    val isSelected = selectedChannel == channel
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isSelected) {
+                                            ShelfGuardGreen.copy(alpha = 0.1f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                        },
+                                        border = BorderStroke(
+                                            width = 1.dp,
+                                            color = if (isSelected) ShelfGuardGreen else Color.Transparent
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { selectedChannel = channel }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            RadioButton(
+                                                selected = isSelected,
+                                                onClick = { selectedChannel = channel },
+                                                colors = RadioButtonDefaults.colors(selectedColor = ShelfGuardGreen),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Column {
+                                                Text(
+                                                    text = channel.label,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (isSelected) ShelfGuardGreen else MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = channel.subtitle,
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 },
                 confirmButton = {
                     Button(
-                        onClick = { onStartDownload(info) },
+                        onClick = { onStartDownload(info, selectedChannel) },
                         colors = ButtonDefaults.buttonColors(containerColor = ShelfGuardGreen)
                     ) {
                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))

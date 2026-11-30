@@ -277,9 +277,9 @@ class MainActivity : ComponentActivity() {
         if (updateUiState !is UpdateUiState.Idle && updateUiState !is UpdateUiState.NoUpdate) {
             UpdateDialog(
                 updateUiState = updateUiState,
-                onStartDownload = { info ->
+                onStartDownload = { info, channel ->
                     coroutineScope.launch {
-                        updateManager.downloadApk(info)
+                        updateManager.downloadApk(info, channel)
                     }
                 },
                 onInstallApk = { apkFile ->

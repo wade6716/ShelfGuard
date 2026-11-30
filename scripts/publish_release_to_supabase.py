@@ -143,6 +143,7 @@ def insert_app_release(
 def main():
     parser = argparse.ArgumentParser(description="ShelfGuard Release to Supabase")
     parser.add_argument("--apk-path", required=True, help="Path to compiled app-release.apk")
+    parser.add_argument("--extra-apk-path", action="append", default=[], help="Additional ABI APK path(s) to upload to Supabase Storage")
     parser.add_argument("--version-name", required=True, help="Version name (e.g. 1.0.1)")
     parser.add_argument("--version-code", type=int, required=True, help="Version code (e.g. 2)")
     parser.add_argument("--release-title", default="", help="Release title")
@@ -176,7 +177,7 @@ def main():
         print("[INFO] 如果需要自动推送到 Supabase，请在 GitHub 仓库 Settings -> Secrets 中配置。")
         sys.exit(0)
 
-    filename = f"ShelfGuard-v{args.version_name}.apk"
+    filename = os.path.basename(args.apk_path)
     title = args.release_title or f"鲜盾 {args.version_name} 正式发布"
     notes = args.release_notes or "性能优化与功能体验升级"
 
@@ -193,6 +194,20 @@ def main():
                     filename=filename,
                     apk_path=args.apk_path
                 )
+                for extra_path in args.extra_apk_path:
+                    extra_path = extra_path.strip()
+                    if not extra_path or not os.path.isfile(extra_path):
+                        continue
+                    try:
+                        upload_apk_to_storage(
+                            supabase_url=supabase_url,
+                            supabase_key=supabase_key,
+                            bucket=args.bucket,
+                            filename=os.path.basename(extra_path),
+                            apk_path=extra_path
+                        )
+                    except Exception as extra_err:
+                        print(f"[WARN] 上传附加 ABI 安装包 ({extra_path}) 失败: {extra_err}")
             except Exception as e:
                 print(f"[WARN] 上传到 Supabase Storage 出现异常: {e}")
                 github_repo = os.environ.get("GITHUB_REPOSITORY", "wade6716/ShelfGuard")

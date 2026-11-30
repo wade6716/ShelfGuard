@@ -226,6 +226,12 @@ class AppUpdateManager @Inject constructor(
             }
             val resolvedSize = if (resolvedUrl != latest.downloadUrl) 0L else latest.apkSize
 
+            val repo = customGithubRepo.ifBlank { DEFAULT_GITHUB_REPO }
+            val cleanVer = latest.versionName.trim().removePrefix("v").removePrefix("V")
+            val tagName = "v$cleanVer"
+            val githubFallbackUrl = "https://github.com/$repo/releases/download/$tagName/ShelfGuard-v$cleanVer-$abiTag.apk"
+            val isSupabaseHosted = resolvedUrl.contains("/storage/v1/object/public", ignoreCase = true)
+
             val updateInfo = AppUpdateInfo(
                 versionName = latest.versionName,
                 releaseTitle = latest.releaseTitle?.ifBlank { "鲜盾 ${latest.versionName}" } ?: "鲜盾 ${latest.versionName}",
@@ -233,9 +239,11 @@ class AppUpdateManager @Inject constructor(
                 publishedDate = latest.publishedAt?.take(10) ?: "",
                 downloadUrl = resolvedUrl,
                 apkSize = resolvedSize,
-                releasePageUrl = cleanUrl,
+                releasePageUrl = "https://github.com/$repo/releases/tag/$tagName",
                 updateSource = "",
-                isForceUpdate = latest.isForceUpdate
+                isForceUpdate = latest.isForceUpdate,
+                supabaseDownloadUrl = if (isSupabaseHosted) resolvedUrl else "",
+                githubDownloadUrl = if (isSupabaseHosted) githubFallbackUrl else resolvedUrl
             )
             Result.success(updateInfo)
         } catch (e: Exception) {
@@ -310,7 +318,9 @@ class AppUpdateManager @Inject constructor(
                 apkSize = apkSize,
                 releasePageUrl = release.htmlUrl ?: "https://github.com/$repo/releases",
                 updateSource = "",
-                isForceUpdate = false
+                isForceUpdate = false,
+                supabaseDownloadUrl = "",
+                githubDownloadUrl = downloadUrl
             )
             Result.success(updateInfo)
         } catch (e: Exception) {
@@ -321,11 +331,15 @@ class AppUpdateManager @Inject constructor(
     /**
      * Download the APK file and notify progress
      */
-    suspend fun downloadApk(updateInfo: AppUpdateInfo): Result<File> = withContext(Dispatchers.IO) {
-        val isDirectApk = updateInfo.downloadUrl.contains(".apk", ignoreCase = true) ||
-                updateInfo.downloadUrl.contains("/storage/v1/object/public", ignoreCase = true)
+    suspend fun downloadApk(
+        updateInfo: AppUpdateInfo,
+        channel: UpdateDownloadChannel = UpdateDownloadChannel.SUPABASE
+    ): Result<File> = withContext(Dispatchers.IO) {
+        val targetUrl = updateInfo.resolveDownloadUrl(channel)
+        val isDirectApk = targetUrl.contains(".apk", ignoreCase = true) ||
+                targetUrl.contains("/storage/v1/object/public", ignoreCase = true)
 
-        if (!isDirectApk && updateInfo.downloadUrl.contains("github.com") && !updateInfo.downloadUrl.contains("/download/")) {
+        if (!isDirectApk && targetUrl.contains("github.com") && !targetUrl.contains("/download/")) {
             val err = "当前版本暂不支持应用内下载，请前往下载页获取"
             _updateState.value = UpdateUiState.Error(err)
             return@withContext Result.failure(Exception(err))
@@ -338,7 +352,7 @@ class AppUpdateManager @Inject constructor(
                 .build()
 
             val request = Request.Builder()
-                .url(updateInfo.downloadUrl)
+                .url(targetUrl)
                 .header("User-Agent", "ShelfGuard-Android-App")
                 .build()
 

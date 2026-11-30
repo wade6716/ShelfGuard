@@ -21,6 +21,14 @@ data class GitHubAsset(
     @SerializedName("content_type") val contentType: String?
 )
 
+enum class UpdateDownloadChannel(
+    val label: String,
+    val subtitle: String
+) {
+    SUPABASE("Supabase（默认推荐）", "高速直连，下载更稳定"),
+    GITHUB("GitHub", "开源仓库备用通道")
+}
+
 /**
  * Parsed update information ready for UI presentation and download
  */
@@ -33,8 +41,20 @@ data class AppUpdateInfo(
     val apkSize: Long,
     val releasePageUrl: String,
     val updateSource: String = "Supabase",
-    val isForceUpdate: Boolean = false
-)
+    val isForceUpdate: Boolean = false,
+    val supabaseDownloadUrl: String = "",
+    val githubDownloadUrl: String = ""
+) {
+    val hasMultipleSources: Boolean
+        get() = supabaseDownloadUrl.isNotBlank() && githubDownloadUrl.isNotBlank()
+
+    fun resolveDownloadUrl(channel: UpdateDownloadChannel): String {
+        return when (channel) {
+            UpdateDownloadChannel.SUPABASE -> supabaseDownloadUrl.ifBlank { downloadUrl }
+            UpdateDownloadChannel.GITHUB -> githubDownloadUrl.ifBlank { downloadUrl }
+        }
+    }
+}
 
 /**
  * Data model for Supabase app_releases table

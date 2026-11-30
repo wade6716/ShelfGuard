@@ -191,22 +191,27 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Publish Release Metadata to Supabase (Scheme B - GitHub APK URL)
+      - name: Publish Release APK & Metadata to Supabase
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           TAG_NAME: ${{ env.TAG_NAME }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           FORCE_FLAG=""
           if [ "${{ env.IS_FORCE_UPDATE }}" = "true" ]; then
             FORCE_FLAG="--is-force-update"
           fi
 
-          GITHUB_APK_URL="https://github.com/${{ github.repository }}/releases/download/${{ env.TAG_NAME }}/ShelfGuard-v${{ env.VERSION_NAME }}-arm64-v8a.apk"
+          EXTRA_APK_FLAG=""
+          ARMV7_RELEASE="ShelfGuard-v${{ env.VERSION_NAME }}-armeabi-v7a.apk"
+          if [ -f "${ARMV7_RELEASE}" ]; then
+            EXTRA_APK_FLAG="--extra-apk-path ${ARMV7_RELEASE}"
+          fi
 
           python scripts/publish_release_to_supabase.py \
             --apk-path "ShelfGuard-v${{ env.VERSION_NAME }}-arm64-v8a.apk" \
-            --download-url "${GITHUB_APK_URL}" \
+            ${EXTRA_APK_FLAG} \
             --version-name "${{ env.VERSION_NAME }}" \
             --version-code "${{ env.VERSION_CODE }}" \
             --release-title "${{ env.RELEASE_TITLE }}" \
