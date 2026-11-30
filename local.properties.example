@@ -1,0 +1,12 @@
+# Copy this file to `local.properties` (never commit `local.properties`).
+# Leaving Supabase fields blank builds a 100% offline standalone APK.
+
+# Optional: Your own Supabase project credentials for multi-store sync & update metadata
+# SUPABASE_URL=https://your-project-id.supabase.co
+# SUPABASE_PUBLISHABLE_KEY=your-supabase-anon-or-publishable-key
+
+# Optional: Local Android release keystore settings (CI uses GitHub Secrets)
+# KEYSTORE_FILE=path/to/release.keystore
+# KEYSTORE_PASSWORD=your-keystore-password
+# KEY_ALIAS=your-key-alias
+# KEY_PASSWORD=your-key-password

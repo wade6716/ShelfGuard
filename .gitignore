@@ -1,0 +1,31 @@
+*.iml
+.gradle
+/local.properties
+.idea/
+.DS_Store
+/build
+/app/build
+captures
+.externalNativeBuild
+.cxx
+
+# Environment files
+.env
+.env.*
+
+# Data and large downloads
+/data/*.zip
+/data/*.csv
+/data/*.parquet
+
+# Keystore & signing files (never commit release keys)
+*.jks
+*.keystore
+*.p12
+
+# Google Services
+google-services.json
+
+# Python bytecode
+__pycache__/
+*.py[cod]

@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 核心安全区：坐标控制在 (24, 22) 到 (84, 86) 之间 -->
+    <group>
+        <!-- 1. 白色护盾外框 (右下角留出缺口与绿叶融合) -->
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M75,45.5 V34 C65,33 58,29.5 54,25.5 C50,29.5 43,33 33,34 V49.5 M33,56.5 V59 C33,70 39.5,77.5 46.5,81.5"
+            android:strokeWidth="3.6"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="butt"
+            android:strokeLineJoin="miter" />
+
+        <!-- 2. 上半部分条形码 (扫描线上方) -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="
+                M39.5,39.5 h2.0 v11.5 h-2.0 z
+                M43.2,39.5 h2.0 v11.5 h-2.0 z
+                M46.9,39.5 h1.5 v11.5 h-1.5 z
+                M50.0,39.5 h2.8 v11.5 h-2.8 z
+                M54.4,39.5 h1.5 v11.5 h-1.5 z
+                M57.5,39.5 h2.5 v11.5 h-2.5 z
+                M61.6,39.5 h1.8 v11.5 h-1.8 z
+                M65.0,39.5 h2.8 v11.5 h-2.8 z" />
+
+        <!-- 3. 横向激光扫描线 -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M28.5,52.5 h36.5 l-2.2,2.4 h-34.3 z" />
+
+        <!-- 4. 下半部分条形码 (扫描线下方，呈阶梯被绿叶遮挡) -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="
+                M39.5,56.5 h2.0 v8.5 h-2.0 z
+                M43.2,56.5 h2.0 v8.5 h-2.0 z
+                M46.9,56.5 h1.5 v6.0 h-1.5 z
+                M50.0,56.5 h2.8 v4.5 h-2.8 z
+                M54.4,56.5 h1.5 v2.5 h-1.5 z" />
+
+        <!-- 5. 右下角鲜叶主体 (嫩绿色) -->
+        <path
+            android:fillColor="#63BD38"
+            android:pathData="M48.5,82.5 C48.5,64 60,55.5 76.8,47 C78.5,67 68.5,80.5 54,84.5 C51.8,83.8 50,83.2 48.5,82.5 Z" />
+
+        <!-- 6. 鲜叶内部深色叶脉 (与背景翠绿呼应) -->
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M50.5,82.5 C55,69.5 62.5,63.5 70.5,58"
+            android:strokeWidth="2.8"
+            android:strokeColor="#119943"
+            android:strokeLineCap="round" />
+    </group>
+</vector>
