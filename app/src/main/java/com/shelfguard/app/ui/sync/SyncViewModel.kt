@@ -14,6 +14,7 @@ import com.shelfguard.app.core.config.ShelfLifeBracket
 import com.shelfguard.app.core.config.ThresholdConfigManager
 import com.shelfguard.app.core.feedback.FeedbackManager
 import com.shelfguard.app.core.feedback.FeedbackMode
+import com.shelfguard.app.core.feedback.TtsEngineStatus
 import com.shelfguard.app.core.image.ImageStorageManager
 import com.shelfguard.app.core.image.ImageStorageStats
 import com.shelfguard.app.core.update.AppUpdateManager
@@ -46,6 +47,7 @@ data class SyncUiState(
     val batchCount: Int = 0,
     val storageStats: ImageStorageStats = ImageStorageStats(0, 0L),
     val feedbackMode: FeedbackMode = FeedbackMode.VOICE,
+    val ttsStatus: TtsEngineStatus = TtsEngineStatus.INITIALIZING,
     val autoCheckUpdate: Boolean = true,
     val currentVersionName: String = "1.0.0",
     val isCheckingUpdate: Boolean = false,
@@ -108,8 +110,9 @@ class SyncViewModel @Inject constructor(
         userSessionManager.sessionFlow,
         countsFlow,
         feedbackManager.feedbackModeFlow,
+        feedbackManager.ttsStatusFlow,
         _localState
-    ) { session, counts, feedbackMode, local ->
+    ) { session, counts, feedbackMode, ttsStatus, local ->
         SyncUiState(
             session = session,
             isNetworkOnline = local.isNetworkOnline,
@@ -122,6 +125,7 @@ class SyncViewModel @Inject constructor(
             batchCount = counts[3],
             storageStats = local.storageStats,
             feedbackMode = feedbackMode,
+            ttsStatus = ttsStatus,
             autoCheckUpdate = local.autoCheckUpdate,
             currentVersionName = local.currentVersionName,
             isCheckingUpdate = local.isCheckingUpdate,
@@ -178,7 +182,13 @@ class SyncViewModel @Inject constructor(
     }
 
     fun setFeedbackMode(mode: FeedbackMode) {
-        feedbackManager.setFeedbackMode(mode)
+        feedbackManager.setFeedbackMode(mode, announceIfVoice = mode == FeedbackMode.VOICE)
+    }
+
+    fun isMediaVolumeMuted(): Boolean = feedbackManager.isMediaVolumeMuted()
+
+    fun retryTtsAndTest() {
+        feedbackManager.retryTtsInit(announceOnReady = true)
     }
 
     fun setAutoCheckUpdate(enabled: Boolean) {

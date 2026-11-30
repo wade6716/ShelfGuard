@@ -197,6 +197,9 @@ class ScannerViewModel @Inject constructor(
                     }
 
                     val activeBatches = repository.getActiveBatchesForBarcodeSync(barcode)
+                    feedbackManager.speakBarcodeScannedExisting(
+                        isExpOnly = currentProduct.shelfLifeUnit == ShelfLifeUnit.EXP_ONLY
+                    )
                     _uiState.update {
                         it.copy(
                             stage = WorkflowStage.WaitProdDate(currentProduct, activeBatches),
@@ -222,6 +225,9 @@ class ScannerViewModel @Inject constructor(
                                     lookupResult.product
                                 }
                                 repository.upsertProductWithOutbox(product)
+                                feedbackManager.speakBarcodeScannedExisting(
+                                    isExpOnly = product.shelfLifeUnit == ShelfLifeUnit.EXP_ONLY
+                                )
                                 _uiState.update {
                                     it.copy(
                                         stage = WorkflowStage.WaitProdDate(product, emptyList()),
@@ -234,6 +240,7 @@ class ScannerViewModel @Inject constructor(
                             }
                             is ProductLookupResult.NameOnly -> {
                                 val capturedPath = pendingAutoCapturedImages.remove(barcode)
+                                feedbackManager.speakBarcodeScannedNewSku()
                                 _uiState.update {
                                     it.copy(
                                         stage = WorkflowStage.QuickArchiveNewSku(
@@ -247,6 +254,7 @@ class ScannerViewModel @Inject constructor(
                             }
                             ProductLookupResult.NotFound -> {
                                 val capturedPath = pendingAutoCapturedImages.remove(barcode)
+                                feedbackManager.speakBarcodeScannedNewSku()
                                 _uiState.update {
                                     it.copy(
                                         stage = WorkflowStage.QuickArchiveNewSku(
@@ -261,6 +269,7 @@ class ScannerViewModel @Inject constructor(
                         }
                     } catch (_: Throwable) {
                         val capturedPath = pendingAutoCapturedImages.remove(barcode)
+                        feedbackManager.speakBarcodeScannedNewSku()
                         _uiState.update {
                             it.copy(
                                 stage = WorkflowStage.QuickArchiveNewSku(
@@ -365,6 +374,9 @@ class ScannerViewModel @Inject constructor(
                 syncStatus = 1
             )
             repository.upsertProductWithOutbox(newProduct)
+            feedbackManager.speakQuickArchiveSuccess(
+                isExpOnly = shelfLifeUnit == ShelfLifeUnit.EXP_ONLY
+            )
 
             _uiState.update {
                 it.copy(
@@ -458,6 +470,7 @@ class ScannerViewModel @Inject constructor(
         }
         debounceCommitJob?.cancel()
         feedbackManager.playOcrDetectedHint()
+        feedbackManager.speakOcrDateDetected()
 
         val defaults = ProductionDateParser.resolveConfirmationDefaults(
             result = result,

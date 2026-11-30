@@ -3,6 +3,7 @@ package com.shelfguard.app.ui.sync
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -71,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shelfguard.app.core.feedback.FeedbackMode
+import com.shelfguard.app.core.feedback.TtsEngineStatus
 import com.shelfguard.app.core.update.AppUpdateManager
 import com.shelfguard.app.core.update.UpdateUiState
 import com.shelfguard.app.ui.common.InfoIconButton
@@ -284,6 +286,63 @@ fun SyncScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    if (uiState.feedbackMode == FeedbackMode.VOICE) {
+                        if (uiState.ttsStatus == TtsEngineStatus.UNAVAILABLE) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = WarningOrange.copy(alpha = 0.12f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "未检测到可用中文语音引擎，请前往系统「文字转语音」启用或安装语音包",
+                                        color = WarningOrangeText,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val candidates = listOf(
+                                                    Intent("com.android.settings.TTS_SETTINGS"),
+                                                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                                                    Intent(Settings.ACTION_SETTINGS)
+                                                )
+                                                for (intent in candidates) {
+                                                    try {
+                                                        context.startActivity(intent)
+                                                        break
+                                                    } catch (_: Throwable) {
+                                                    }
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(32.dp)
+                                        ) {
+                                            Text("打开系统语音设置", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        TextButton(
+                                            onClick = { viewModel.retryTtsAndTest() },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(32.dp)
+                                        ) {
+                                            Text("重试", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (uiState.ttsStatus == TtsEngineStatus.READY && viewModel.isMediaVolumeMuted()) {
+                            Text(
+                                text = "💡 当前媒体音量为 0，请按音量+键调大媒体音量以听清语音提示",
+                                color = WarningOrangeText,
+                                fontSize = 12.sp
+                            )
                         }
                     }
 
