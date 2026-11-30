@@ -25,6 +25,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.shelfguard.app.ui.common.InfoIconButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -40,13 +41,19 @@ fun AuthScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("多店账号与协同", fontWeight = FontWeight.Bold) },
+                title = { Text("账号与云端协同", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     if (onDismiss != null) {
                         IconButton(onClick = onDismiss) {
                             Icon(Icons.Default.Close, contentDescription = "关闭")
                         }
                     }
+                },
+                actions = {
+                    InfoIconButton(
+                        title = "账号与协同说明",
+                        message = "• 登录同一门店后，商品名称与保质期资料自动共享，一人建档、全员可用。\n• 每台设备记录的批次与商品照片彼此独立，互不干扰。\n• 不登录也可以在本地正常使用全部核心功能。"
+                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface
@@ -82,16 +89,10 @@ fun AuthScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "鲜盾 ShelfGuard 多店协同",
+                        "鲜盾云端协同",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    Text(
-                        "同店商品字典极速共享 · 在架批次个人独立管控",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                        textAlign = TextAlign.Center
                     )
                 }
             }
@@ -159,8 +160,8 @@ fun AuthScreen(
             OutlinedTextField(
                 value = uiState.storeCode,
                 onValueChange = { viewModel.onStoreCodeChange(it) },
-                label = { Text("门店码 (Store Code)") },
-                placeholder = { Text("例如 BJ01 或 882001") },
+                label = { Text("门店码") },
+                placeholder = { Text("如 BJ01 或 882001") },
                 leadingIcon = { Icon(Icons.Default.Store, contentDescription = null) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -182,7 +183,7 @@ fun AuthScreen(
                     value = uiState.storeName,
                     onValueChange = { viewModel.onStoreNameChange(it) },
                     label = { Text("门店名称") },
-                    placeholder = { Text("例如 鲜盾便利店朝阳大悦城店") },
+                    placeholder = { Text("如 朝阳店") },
                     leadingIcon = { Icon(Icons.Default.Business, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -202,13 +203,13 @@ fun AuthScreen(
                 label = {
                     Text(
                         when (uiState.authMode) {
-                            AuthMode.REGISTER_STORE -> "店长管理员账号"
-                            AuthMode.JOIN_STORE -> "员工工号/账号"
-                            AuthMode.LOGIN -> "工号 / 登录账号"
+                            AuthMode.REGISTER_STORE -> "管理员账号"
+                            AuthMode.JOIN_STORE -> "员工账号"
+                            AuthMode.LOGIN -> "登录账号"
                         }
                     )
                 },
-                placeholder = { Text("例如 admin 或 clerk01") },
+                placeholder = { Text("如 001 或 zhangsan") },
                 leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -226,8 +227,8 @@ fun AuthScreen(
                 OutlinedTextField(
                     value = uiState.displayName,
                     onValueChange = { viewModel.onDisplayNameChange(it) },
-                    label = { Text("真实姓名 / 称呼") },
-                    placeholder = { Text("例如 张三 (店长/理货员)") },
+                    label = { Text("姓名 / 称呼") },
+                    placeholder = { Text("如 张三") },
                     leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -245,7 +246,7 @@ fun AuthScreen(
                 value = uiState.password,
                 onValueChange = { viewModel.onPasswordChange(it) },
                 label = { Text("密码") },
-                placeholder = { Text("请输入登录密码") },
+                placeholder = { Text("请输入密码") },
                 leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
                 trailingIcon = {
                     IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
@@ -318,18 +319,8 @@ fun AuthScreen(
             ) {
                 Icon(Icons.Default.PhonelinkSetup, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("暂不登录 · 使用单机体验模式")
+                Text("暂不登录，仅在本地使用")
             }
-
-            Spacer(Modifier.height(24.dp))
-
-            // Friendly Help Text
-            Text(
-                text = "💡 提示：同店所有员工共享商品字典数据，新商品一人录入全员立即可用；各人各自手机负责的在架批次彼此独立不混淆。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                textAlign = TextAlign.Center
-            )
         }
     }
 }

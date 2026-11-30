@@ -82,21 +82,6 @@ fun UpdateDialog(
                                 color = Color.Gray
                             )
                         }
-                        if (info.updateSource.isNotEmpty()) {
-                            Surface(
-                                color = ShelfGuardGreen.copy(alpha = 0.12f),
-                                shape = RoundedCornerShape(4.dp),
-                                modifier = Modifier.padding(top = 4.dp)
-                            ) {
-                                Text(
-                                    text = info.updateSource,
-                                    fontSize = 11.sp,
-                                    color = ShelfGuardGreen,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
                     }
                 },
                 text = {
@@ -236,7 +221,7 @@ fun UpdateDialog(
                 },
                 text = {
                     Text(
-                        text = "版本 ${info.versionName} 安装包已就绪，点击安装即可完成无缝升级，本地数据不会丢失。",
+                        text = "新版本 ${info.versionName} 已下载完成，点击安装升级，现有数据不会丢失。",
                         fontSize = 14.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

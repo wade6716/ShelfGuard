@@ -188,7 +188,7 @@ fun FullscreenImageViewerDialog(
                 }
 
                 Text(
-                    text = "双指捏合缩放 · 双击放大看喷码小字",
+                    text = "双指缩放 · 双击放大",
                     color = Color.Gray,
                     fontSize = 11.sp,
                     modifier = Modifier

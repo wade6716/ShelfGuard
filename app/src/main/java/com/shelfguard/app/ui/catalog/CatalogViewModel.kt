@@ -106,8 +106,8 @@ class CatalogViewModel @Inject constructor(
             try {
                 val result = csvImporter.importFromCsv(inputStream)
                 _importStatusMessage.value = "导入完成: 成功 ${result.successCount} 件，失败 ${result.failedCount} 件"
-            } catch (e: Exception) {
-                _importStatusMessage.value = "导入失败: ${e.message}"
+            } catch (_: Exception) {
+                _importStatusMessage.value = "导入失败，请检查文件格式后重试"
             }
         }
     }
@@ -149,7 +149,7 @@ class CatalogViewModel @Inject constructor(
         viewModelScope.launch {
             thresholdConfigManager.saveAllThresholds(thresholds)
             repository.applyThresholdRulesToAllProducts(thresholdConfigManager)
-            _importStatusMessage.value = "已更新预警规则并同步重算所有在架商品批次"
+            _importStatusMessage.value = "预警规则已更新"
         }
     }
 

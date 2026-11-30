@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -72,6 +74,7 @@ import com.shelfguard.app.ui.common.CompactActionButton
 import com.shelfguard.app.ui.common.CompactSearchField
 import com.shelfguard.app.ui.common.CompactSquareIconButton
 import com.shelfguard.app.ui.common.FullscreenImageViewerDialog
+import com.shelfguard.app.ui.common.InfoIconButton
 import com.shelfguard.app.ui.common.QuickBarcodeScannerDialog
 import com.shelfguard.app.ui.common.ThresholdRulesDialog
 import com.shelfguard.app.ui.theme.ShelfGuardGreen
@@ -131,48 +134,15 @@ fun CatalogScreen(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 CompactSearchField(
                     value = searchQuery,
                     onValueChange = { viewModel.onSearchQueryChanged(it) },
-                    placeholder = "搜索条码或品名...",
+                    placeholder = "搜条码或品名",
                     height = topBarHeight,
                     onScanClick = { showBarcodeScanner = true },
                     modifier = Modifier.weight(1f)
-                )
-
-                CompactActionButton(
-                    onClick = {
-                        if (!canBulkDelete) {
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar("批量删除仅限店长账号操作")
-                            }
-                        } else {
-                            isBatchMode = !isBatchMode
-                            if (!isBatchMode) selectedBarcodes.clear()
-                        }
-                    },
-                    text = if (isBatchMode) "退出" else "批量",
-                    height = topBarHeight,
-                    containerColor = Color.Transparent,
-                    contentColor = if (canBulkDelete) MaterialTheme.colorScheme.primary else Color.Gray,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    horizontalPadding = 10.dp,
-                    cornerRadius = 10.dp,
-                    fontSize = 13.sp
-                )
-
-                CompactActionButton(
-                    onClick = { csvPickerLauncher.launch("*/*") },
-                    text = "导入",
-                    icon = Icons.Default.UploadFile,
-                    height = topBarHeight,
-                    containerColor = ShelfGuardGreen,
-                    contentColor = Color.White,
-                    horizontalPadding = 10.dp,
-                    cornerRadius = 10.dp,
-                    fontSize = 13.sp
                 )
 
                 CompactSquareIconButton(
@@ -262,11 +232,55 @@ fun CatalogScreen(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            Text(
-                text = "共收录 ${products.size} 件商品 (离线字典)",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.Gray
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "共 ${products.size} 件商品",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.Gray
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CompactActionButton(
+                        onClick = {
+                            if (!canBulkDelete) {
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("批量删除仅限店长账号操作")
+                                }
+                            } else {
+                                isBatchMode = !isBatchMode
+                                if (!isBatchMode) selectedBarcodes.clear()
+                            }
+                        },
+                        text = if (isBatchMode) "退出" else "批量",
+                        height = 36.dp,
+                        containerColor = Color.Transparent,
+                        contentColor = if (canBulkDelete) MaterialTheme.colorScheme.primary else Color.Gray,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        horizontalPadding = 10.dp,
+                        cornerRadius = 8.dp,
+                        fontSize = 12.sp
+                    )
+
+                    CompactActionButton(
+                        onClick = { csvPickerLauncher.launch("*/*") },
+                        text = "导入",
+                        icon = Icons.Default.UploadFile,
+                        height = 36.dp,
+                        containerColor = ShelfGuardGreen,
+                        contentColor = Color.White,
+                        horizontalPadding = 10.dp,
+                        cornerRadius = 8.dp,
+                        fontSize = 12.sp
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(6.dp))
 
@@ -374,7 +388,7 @@ fun CatalogScreen(
                                 }
                                 Text(
                                     text = if (product.shelfLifeUnit == ShelfLifeUnit.EXP_ONLY)
-                                        "EXP"
+                                        "仅到期日"
                                     else
                                         "${product.shelfLifeValue}$unitStr ✎",
                                     fontWeight = FontWeight.Bold,
@@ -517,32 +531,39 @@ private fun ProductEditDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initialProduct != null) "编辑商品保质期与预警" else "新增商品") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(
                     value = barcode,
                     onValueChange = { if (initialProduct == null) barcode = it },
                     label = { Text("条形码") },
                     enabled = initialProduct == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("商品名称") },
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = zone,
                     onValueChange = { zone = it },
                     label = { Text("货架分区") },
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = shelfLifeValue,
                         onValueChange = { shelfLifeValue = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("保质期数值") },
+                        label = { Text("保质期") },
+                        placeholder = { Text("如 180") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                         singleLine = true
@@ -562,35 +583,40 @@ private fun ProductEditDialog(
                             ShelfLifeUnit.DAY -> "单位: 天"
                             ShelfLifeUnit.MONTH -> "单位: 月"
                             ShelfLifeUnit.YEAR -> "单位: 年"
-                            ShelfLifeUnit.EXP_ONLY -> "仅录到期日"
+                            ShelfLifeUnit.EXP_ONLY -> "仅到期"
                         }
                         Text(text)
                     }
                 }
 
                 Spacer(modifier = Modifier.height(2.dp))
-                Text("自定义阈值 (留空则跟随阶梯默认规则):", fontSize = 12.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = warningDaysBefore,
-                        onValueChange = { warningDaysBefore = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("提前预警天数") },
-                        placeholder = { Text("如 60") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = discountDaysBefore,
-                        onValueChange = { discountDaysBefore = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("提前打折天数") },
-                        placeholder = { Text("如 90") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("自定义提醒天数", fontSize = 12.sp, color = Color.Gray, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.width(2.dp))
+                    InfoIconButton(
+                        title = "自定义提醒说明",
+                        message = "留空时将按商品保质期自动使用默认预警天数；填写后仅对当前商品生效。"
                     )
                 }
+
+                OutlinedTextField(
+                    value = warningDaysBefore,
+                    onValueChange = { warningDaysBefore = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("提前预警天数") },
+                    placeholder = { Text("留空用默认，如 60") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = discountDaysBefore,
+                    onValueChange = { discountDaysBefore = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("提前打折天数") },
+                    placeholder = { Text("留空用默认，如 90") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
             }
         },
         confirmButton = {

@@ -72,9 +72,12 @@ fun ThresholdRulesDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("⚙️ 效期预警与打折阈值配置", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("设定不同保质期梯级的提醒规则", fontSize = 12.sp, color = Color.Gray)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("效期预警规则", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    InfoIconButton(
+                        title = "预警规则说明",
+                        message = "按商品保质期长短分别设定提前预警和打折提醒天数。\n保存后会自动更新现有在架商品的提醒时间。"
+                    )
                 }
                 TextButton(
                     onClick = {
@@ -249,7 +252,7 @@ fun ThresholdRulesDialog(
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = ShelfGuardGreen)
             ) {
-                Text("保存并联动重算在架批次", fontWeight = FontWeight.Bold)
+                Text("保存并生效", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

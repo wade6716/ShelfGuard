@@ -1,5 +1,8 @@
 package com.shelfguard.app.ui.sync
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -25,8 +28,10 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Sync
@@ -61,11 +66,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shelfguard.app.core.feedback.FeedbackMode
+import com.shelfguard.app.core.update.AppUpdateManager
 import com.shelfguard.app.core.update.UpdateUiState
+import com.shelfguard.app.ui.common.InfoIconButton
 import com.shelfguard.app.ui.common.ThresholdRulesDialog
 import com.shelfguard.app.ui.theme.ExpiredRed
 import com.shelfguard.app.ui.theme.ShelfGuardGreen
@@ -85,6 +93,7 @@ fun SyncScreen(
     val uiState by viewModel.uiState.collectAsState()
     val updateUiState by viewModel.updateUiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
     var showThresholdRulesDialog by remember { mutableStateOf(false) }
     var showCleanupConfirmDialog by remember { mutableStateOf(false) }
@@ -123,7 +132,7 @@ fun SyncScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "门店与工作台设置",
+                text = "设置",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -156,44 +165,42 @@ fun SyncScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (uiState.session.isLoggedIn) uiState.session.storeName else "单机体验模式 (未登录)",
+                                text = if (uiState.session.isLoggedIn) uiState.session.storeName else "本地模式（未登录）",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                         }
 
-                        if (uiState.session.isLoggedIn) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (uiState.session.role == "ADMIN") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer
-                            ) {
-                                Text(
-                                    text = if (uiState.session.role == "ADMIN") "店长" else "理货员",
-                                    color = if (uiState.session.role == "ADMIN") MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (uiState.session.isLoggedIn) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (uiState.session.role == "ADMIN") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = if (uiState.session.role == "ADMIN") "店长" else "成员",
+                                        color = if (uiState.session.role == "ADMIN") MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
+                            InfoIconButton(
+                                title = "账号与数据说明",
+                                message = "• 不登录即本地模式，所有核心功能均可完整离线使用。\n• 登录同一门店后，商品名称与保质期资料会在成员间自动共享。\n• 每台设备的在架批次与商品照片始终独立保管，互不混杂。"
+                            )
                         }
                     }
 
                     if (uiState.session.isLoggedIn) {
                         Text(
-                            text = "门店码: ${uiState.session.storeCode}  |  当前工号: ${uiState.session.displayName} (${uiState.session.username})",
+                            text = "门店码: ${uiState.session.storeCode}  |  当前账号: ${uiState.session.displayName} (${uiState.session.username})",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "✅ 同店商品库已共享，本人负责的在架批次保持独立不混杂。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ShelfGuardGreen
-                        )
-                    } else {
-                        Text(
-                            text = "当前仅在手机本地使用。登录门店后，新商品建档可与同事共享，本人批次依然独立保管。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.Gray
                         )
                     }
 
@@ -219,10 +226,20 @@ fun SyncScreen(
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Tune, contentDescription = null, tint = ShelfGuardGreen, modifier = Modifier.size(22.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("理货偏好与预警规则", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Tune, contentDescription = null, tint = ShelfGuardGreen, modifier = Modifier.size(22.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("偏好与预警规则", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                        InfoIconButton(
+                            title = "偏好与提醒说明",
+                            message = "• 声音模式可切换语音播报、提示音或静音震动。\n• 预警规则支持按不同保质期分别设置临期和打折提醒天数。\n• 开启晨检提醒后，每天 07:30 会自动检查并推送临期商品通知。"
+                        )
                     }
 
                     // Sound Feedback Mode Picker
@@ -303,9 +320,16 @@ fun SyncScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("云端同步与数据备份", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("云端同步与数据备份", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            InfoIconButton(
+                                title = "同步与备份说明",
+                                message = "• 本地数据随时可用，登录并联网后会自动同步商品资料。\n• 导出备份会将商品、批次及照片打包保存，换机时可一键恢复。\n• 清理记录仅移除 90 天前已下架或已售罄的历史条目，不影响在架商品。"
+                            )
+                        }
                         val (badgeColor, badgeText) = when {
-                            !uiState.session.isLoggedIn -> Color.Gray to "单机模式"
+                            !uiState.session.isLoggedIn -> Color.Gray to "本地模式"
                             !uiState.isNetworkOnline -> WarningOrangeText to "离线等待联网"
                             uiState.lastSyncError.isNotBlank() -> ExpiredRed to "同步有异常"
                             else -> ShelfGuardGreen to "网络已连接"
@@ -374,7 +398,7 @@ fun SyncScreen(
                         ) {
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = if (uiState.failedCount > 0) "有 ${uiState.failedCount} 条变更重试多次未成功" else "同步提示: ${uiState.lastSyncError}",
+                                    text = if (uiState.failedCount > 0) "有 ${uiState.failedCount} 条数据未能同步" else "同步提示: ${uiState.lastSyncError}",
                                     color = ExpiredRed,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium
@@ -385,7 +409,7 @@ fun SyncScreen(
                                             Text("立即重试", fontSize = 12.sp)
                                         }
                                         TextButton(onClick = { viewModel.clearFailedMutations() }) {
-                                            Text("忽略清理", fontSize = 12.sp, color = Color.Gray)
+                                            Text("忽略", fontSize = 12.sp, color = Color.Gray)
                                         }
                                     }
                                 }
@@ -437,7 +461,7 @@ fun SyncScreen(
                         ) {
                             Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("导出备份 (.zip)", fontSize = 12.sp)
+                            Text("导出备份", fontSize = 12.sp)
                         }
 
                         OutlinedButton(
@@ -480,7 +504,7 @@ fun SyncScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("教程手册与软件版本", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("帮助与关于", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         }
                         Text(
                             text = "v${uiState.currentVersionName}",
@@ -497,7 +521,7 @@ fun SyncScreen(
                     ) {
                         Icon(Icons.Default.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("查看理货员操作手册与速查口诀", fontWeight = FontWeight.Bold)
+                        Text("查看使用手册", fontWeight = FontWeight.Bold)
                     }
 
                     Row(
@@ -534,6 +558,53 @@ fun SyncScreen(
                             Text("检查新版本")
                         }
                     }
+
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdateManager.GITHUB_REPO_URL))
+                                try {
+                                    context.startActivity(intent)
+                                } catch (_: ActivityNotFoundException) {
+                                    viewModel.showMessage("未找到可用浏览器，请手动访问 ${AppUpdateManager.GITHUB_REPO_URL}")
+                                }
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Code,
+                                contentDescription = null,
+                                tint = ShelfGuardGreen,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "GitHub 开源仓库",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = AppUpdateManager.GITHUB_REPO_URL,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.OpenInBrowser,
+                                contentDescription = "在浏览器中打开",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -559,7 +630,7 @@ fun SyncScreen(
             AlertDialog(
                 onDismissRequest = { showCleanupConfirmDialog = false },
                 title = { Text("清理历史归档记录") },
-                text = { Text("将删除 90 天前已标记为【已下架】或【已售罄】的旧批次记录，释放空间并保持台账流畅。仍在架商品完全不受影响。") },
+                text = { Text("将删除 90 天前已下架或已售罄的历史记录，不影响当前在架商品。") },
                 confirmButton = {
                     Button(
                         onClick = {

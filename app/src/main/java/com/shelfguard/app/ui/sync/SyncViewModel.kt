@@ -200,7 +200,7 @@ class SyncViewModel @Inject constructor(
     fun triggerImmediateSync() {
         refreshStatus()
         if (!userSessionManager.isLoggedIn()) {
-            showMessage("当前为单机体验模式，登录门店账号后可与门店云端同步")
+            showMessage("当前为本地模式，登录账号后可开启云端同步")
             return
         }
         if (!_localState.value.isNetworkOnline) {
@@ -208,14 +208,14 @@ class SyncViewModel @Inject constructor(
             return
         }
         CloudSyncWorker.triggerImmediate(context)
-        showMessage("已发起云端商品字典同步")
+        showMessage("正在同步商品资料...")
     }
 
     fun retryFailedMutations() {
         viewModelScope.launch {
             repository.retryFailedMutations()
             CloudSyncWorker.triggerImmediate(context)
-            showMessage("已重置异常记录并重新发起同步")
+            showMessage("正在重新同步...")
         }
     }
 
@@ -224,7 +224,7 @@ class SyncViewModel @Inject constructor(
             repository.clearFailedMutations()
             syncPrefs.edit().putString("last_sync_error", "").apply()
             refreshStatus()
-            showMessage("已清理异常队列记录")
+            showMessage("已忽略未同步记录")
         }
     }
 
@@ -265,10 +265,10 @@ class SyncViewModel @Inject constructor(
                     refreshStatus()
                     showMessage("备份成功！打包 ${report.productCount}件商品、${report.batchCount}条批次、${report.imageCount}张图片")
                 } else {
-                    showMessage("无法打开文件写入流")
+                    showMessage("无法保存备份文件")
                 }
-            } catch (e: Exception) {
-                showMessage("备份失败: ${e.message}")
+            } catch (_: Exception) {
+                showMessage("备份失败，请检查存储权限后重试")
             } finally {
                 _localState.update { it.copy(isOperatingBackup = false, backupStatusText = "") }
             }
@@ -287,10 +287,10 @@ class SyncViewModel @Inject constructor(
                     refreshStatus()
                     showMessage("数据还原成功！恢复 ${report.restoredProductCount}件商品、${report.restoredBatchCount}条批次、${report.restoredImageCount}张图片")
                 } else {
-                    showMessage("无法打开导入文件流")
+                    showMessage("无法读取备份文件")
                 }
-            } catch (e: Exception) {
-                showMessage("恢复失败: ${e.message}")
+            } catch (_: Exception) {
+                showMessage("恢复失败，请确认备份文件是否完整")
             } finally {
                 _localState.update { it.copy(isOperatingBackup = false, backupStatusText = "") }
             }

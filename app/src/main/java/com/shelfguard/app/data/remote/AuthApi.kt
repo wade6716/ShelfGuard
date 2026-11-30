@@ -112,7 +112,7 @@ class AuthApi @Inject constructor(
             val response = okHttpClient.newCall(request).execute()
             val responseBody = response.body?.string() ?: ""
             if (!response.isSuccessful) {
-                return Result.failure(Exception("$defaultError (HTTP ${response.code}): $responseBody"))
+                return Result.failure(Exception("$defaultError，请稍后重试"))
             }
 
             val authResp = gson.fromJson(responseBody, AuthResponse::class.java)
@@ -121,8 +121,8 @@ class AuthApi @Inject constructor(
             } else {
                 Result.failure(Exception(authResp?.message ?: defaultError))
             }
-        } catch (e: Exception) {
-            Result.failure(e)
+        } catch (_: Exception) {
+            Result.failure(Exception("网络连接失败，请检查网络后重试"))
         }
     }
 }

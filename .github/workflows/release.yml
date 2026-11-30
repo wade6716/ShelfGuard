@@ -87,14 +87,17 @@ jobs:
               V_CODE="1"
             fi
             V_TITLE="鲜盾 ${V_NAME} 发布"
-            V_NOTES_BODY=$(cat <<'NOTES_EOF'
-          - 📦 **安装包大幅瘦身**：开启 R8 压缩并按 CPU 架构拆包，`arm64-v8a` 约 19 MB、`armeabi-v7a` 约 14 MB（较此前 40 MB 通用包缩小一半以上），请按手机架构下载（绝大多数新手机选 `arm64-v8a`）
-          - 🌐 **分发与更新升级**：APK 统一托管于 GitHub Releases，App 内检查更新自动匹配设备架构，并兼容预览版本检测
-          - 🔐 **开源安全加固**：移除仓库内签名私钥与硬编码云端凭据，云端地址与密钥改由构建时注入；未配置云端时可作为纯单机版完整使用
-          - 📄 **正式开源**：项目采用 MIT 协议，新增 `local.properties.example` 与自部署 Supabase、GitHub Secrets 配置文档
-          - 🛡️ **延续 v1.0.7 能力**：零误删数据库升级、折价商品食安闭环、极速盲打理货、三档声音模式、全线扫码快搜与迎检台账导出
+            TAG_NOTES=$(git tag -l --format='%(contents)' "${RAW_TAG}" | sed '/^[[:space:]]*$/d')
+            if [ -n "${TAG_NOTES}" ]; then
+              V_NOTES_BODY="${TAG_NOTES}"
+            else
+              V_NOTES_BODY=$(cat <<'NOTES_EOF'
+          - 🔗 **新增 GitHub 项目入口**：在「我的 -> 帮助与关于」中可直接跳转访问开源项目主页
+          - 💬 **全面优化应用文案与说明**：大段介绍统一收进 ⓘ 说明弹窗，移除技术性提示并同步更新使用手册
+          - 👓 **大字体与适老适配**：修复系统调大字体后搜索框及弹窗输入框提示显示不全的问题
           NOTES_EOF
-            )
+              )
+            fi
             V_NOTES="### 鲜盾 (ShelfGuard) ${V_NAME} 发布 🎉
 
           ${V_NOTES_BODY}"

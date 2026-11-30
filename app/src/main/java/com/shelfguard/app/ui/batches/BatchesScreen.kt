@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -72,6 +74,7 @@ import com.shelfguard.app.ui.common.BarcodeTailText
 import com.shelfguard.app.ui.common.CompactSearchField
 import com.shelfguard.app.ui.common.CompactSquareIconButton
 import com.shelfguard.app.ui.common.FullscreenImageViewerDialog
+import com.shelfguard.app.ui.common.InfoIconButton
 import com.shelfguard.app.ui.common.QuickBarcodeScannerDialog
 import com.shelfguard.app.ui.common.ThresholdRulesDialog
 import com.shelfguard.app.ui.theme.ExpiredRed
@@ -118,7 +121,7 @@ fun BatchesScreen(
                 CompactSearchField(
                     value = uiState.searchQuery,
                     onValueChange = { viewModel.setSearchQuery(it) },
-                    placeholder = "搜索条码、品名、规格或货位...",
+                    placeholder = "搜条码、品名或货位",
                     height = 44.dp,
                     onScanClick = { showBarcodeScanner = true },
                     modifier = Modifier.weight(1f)
@@ -361,21 +364,36 @@ private fun EditBatchDateDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isExpOnly) "修改到期日期" else "修改生产日期", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(if (isExpOnly) "修改到期日期" else "修改生产日期", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                InfoIconButton(
+                    title = "修改日期说明",
+                    message = "修改后会自动重新计算到期日和临期提醒日期。\n支持输入如 2026-11-15、20261115 或 261115 格式。"
+                )
+            }
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text("商品: ${item.product.name}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text("修改后将自动重新推算到期日与临期预警日期。", fontSize = 12.sp, color = Color.Gray)
                 OutlinedTextField(
                     value = dateInput,
                     onValueChange = {
                         dateInput = it.trim()
                         errorMsg = null
                     },
-                    label = { Text(if (isExpOnly) "到期日 (如 2026-12-31 或 261231)" else "生产日期 (如 2026-11-15 或 261115)") },
+                    label = { Text(if (isExpOnly) "到期日期" else "生产日期") },
+                    placeholder = { Text(if (isExpOnly) "如 2026-12-31" else "如 2026-11-15") },
                     singleLine = true,
                     isError = errorMsg != null,
-                    supportingText = errorMsg?.let { msg -> { Text(msg) } },
+                    supportingText = { Text(errorMsg ?: "支持格式：2026-11-15 或 261115") },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -405,11 +423,11 @@ private fun EditBatchDateDialog(
                     if (parsed != null) {
                         onSave(parsed)
                     } else {
-                        errorMsg = "日期格式不正确，请输入 YYYY-MM-DD 或 6位/8位数字"
+                        errorMsg = "日期格式有误，请输入如 2026-11-15 或 261115"
                     }
                 }
             ) {
-                Text("保存并重算")
+                Text("保存")
             }
         },
         dismissButton = {
@@ -873,14 +891,18 @@ private fun ProductThresholdDialog(
         onDismissRequest = onDismiss,
         title = { Text("调节商品预警阈值") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text("商品: ${product.name}", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 Text("条码: ${product.barcode}", fontSize = 12.sp, color = Color.Gray, fontFamily = FontFamily.Monospace)
 
                 OutlinedTextField(
                     value = warningDays,
                     onValueChange = { warningDays = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("临期预警提前 (天)") },
+                    label = { Text("临期提前天数") },
+                    placeholder = { Text("单位：天") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -889,7 +911,8 @@ private fun ProductThresholdDialog(
                 OutlinedTextField(
                     value = discountDays,
                     onValueChange = { discountDays = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("促销打折提前 (天)") },
+                    label = { Text("打折提前天数") },
+                    placeholder = { Text("单位：天") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -900,9 +923,9 @@ private fun ProductThresholdDialog(
                     OutlinedButton(
                         onClick = { warningDays = "60"; discountDays = "90" },
                         shape = RoundedCornerShape(6.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                     ) {
-                        Text("60/90天(1年期)", fontSize = 11.sp)
+                        Text("60/90天", fontSize = 11.sp)
                     }
                     OutlinedButton(
                         onClick = { warningDays = "30"; discountDays = "45" },
@@ -929,7 +952,7 @@ private fun ProductThresholdDialog(
                     onSave(warn, disc)
                 }
             ) {
-                Text("保存并联动重算批次")
+                Text("保存并生效")
             }
         },
         dismissButton = {

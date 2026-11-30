@@ -126,11 +126,11 @@ fun ExpiryDashboardScreen(
                     out.flush()
                 }
                 coroutineScope.launch {
-                    snackbarHostState.showSnackbar("📄 效期处置台账 CSV 已导出！")
+                    snackbarHostState.showSnackbar("效期表格已导出")
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 coroutineScope.launch {
-                    snackbarHostState.showSnackbar("导出失败: ${e.message}")
+                    snackbarHostState.showSnackbar("导出失败，请稍后重试")
                 }
             }
         }
@@ -202,7 +202,7 @@ fun ExpiryDashboardScreen(
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             clipboard.setPrimaryClip(ClipData.newPlainText("鲜盾巡检日报", reportText))
                             coroutineScope.launch {
-                                snackbarHostState.showSnackbar("📋 巡检日报已复制，可直接粘贴到微信群汇报！")
+                                snackbarHostState.showSnackbar("巡检摘要已复制")
                             }
                         },
                         icon = Icons.Default.ContentCopy,
@@ -218,7 +218,7 @@ fun ExpiryDashboardScreen(
                             csvExportLauncher.launch("shelfguard_inspection_$dateStr.csv")
                         },
                         icon = Icons.Default.Download,
-                        contentDescription = "导出迎检台账CSV",
+                        contentDescription = "导出巡检表格",
                         size = 36.dp,
                         iconSize = 18.dp,
                         cornerRadius = 8.dp
@@ -418,7 +418,7 @@ fun ExpiryDashboardScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (uiState.searchBarcodeFilter != null) "可切换上方标签页查看或清除扫码筛选" else "当前分类暂无待处理商品，可点击右上角复制日报",
+                            text = if (uiState.searchBarcodeFilter != null) "可切换上方标签页查看或清除扫码筛选" else "当前分类暂无待处理商品",
                             color = Color.Gray,
                             style = MaterialTheme.typography.bodySmall
                         )

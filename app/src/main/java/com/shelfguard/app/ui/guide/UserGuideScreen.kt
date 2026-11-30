@@ -83,7 +83,7 @@ fun UserGuideScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "鲜盾 (ShelfGuard) 高效理货最佳实践",
+                                text = "鲜盾使用指南",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.Gray,
                                 fontSize = 11.sp
@@ -113,7 +113,7 @@ fun UserGuideScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("搜索技巧 (如: 盲打、重选、拍照、口诀)...", fontSize = 13.sp) },
+                placeholder = { Text("搜索：盲打、重选、拍照", fontSize = 13.sp, maxLines = 2) },
                 leadingIcon = {
                     Icon(Icons.Default.Search, contentDescription = null, tint = Color.Gray)
                 },
@@ -474,7 +474,7 @@ fun QuickScenarioBannerCard(onClickQuickRef: () -> Unit) {
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "今年盲打4位、去年打6位、整箱连扫点[同上一批]...",
+                    text = "今年打4位、去年打6位、同批连录点[同上件]...",
                     fontSize = 12.sp,
                     color = Color.DarkGray
                 )

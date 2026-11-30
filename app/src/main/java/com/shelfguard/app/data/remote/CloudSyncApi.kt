@@ -27,7 +27,7 @@ class CloudSyncApi @Inject constructor(
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (products.isEmpty()) return@withContext Result.success(Unit)
         if (supabaseUrl.isBlank() || supabaseKey.isBlank() || sessionToken.isBlank()) {
-            return@withContext Result.failure(Exception("未登录或云端凭据缺失"))
+            return@withContext Result.failure(Exception("请先登录账号"))
         }
         try {
             val url = "$supabaseUrl/rest/v1/rpc/rpc_upsert_products"
@@ -46,7 +46,7 @@ class CloudSyncApi @Inject constructor(
             val response = okHttpClient.newCall(request).execute()
             val responseBody = response.body?.string() ?: ""
             if (!response.isSuccessful) {
-                return@withContext Result.failure(Exception("HTTP ${response.code}: $responseBody"))
+                return@withContext Result.failure(Exception("云端同步失败，请稍后重试"))
             }
             val jsonObj = try { gson.fromJson(responseBody, JsonObject::class.java) } catch (_: Exception) { null }
             val success = jsonObj?.get("success")?.asBoolean ?: true
@@ -55,8 +55,8 @@ class CloudSyncApi @Inject constructor(
             } else {
                 Result.failure(Exception(jsonObj?.get("message")?.asString ?: "上传商品失败"))
             }
-        } catch (e: Exception) {
-            Result.failure(e)
+        } catch (_: Exception) {
+            Result.failure(Exception("网络连接失败，请检查网络后重试"))
         }
     }
 
@@ -67,7 +67,7 @@ class CloudSyncApi @Inject constructor(
         barcode: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (supabaseUrl.isBlank() || supabaseKey.isBlank() || sessionToken.isBlank()) {
-            return@withContext Result.failure(Exception("未登录或云端凭据缺失"))
+            return@withContext Result.failure(Exception("请先登录账号"))
         }
         try {
             val url = "$supabaseUrl/rest/v1/rpc/rpc_delete_product"
@@ -84,13 +84,14 @@ class CloudSyncApi @Inject constructor(
                 .build()
 
             val response = okHttpClient.newCall(request).execute()
-            val responseBody = response.body?.string() ?: ""
-            if (!response.isSuccessful) {
-                return@withContext Result.failure(Exception("HTTP ${response.code}: $responseBody"))
+            response.use { resp ->
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(Exception("云端同步失败，请稍后重试"))
+                }
             }
             Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
+        } catch (_: Exception) {
+            Result.failure(Exception("网络连接失败，请检查网络后重试"))
         }
     }
 
@@ -120,13 +121,13 @@ class CloudSyncApi @Inject constructor(
             val response = okHttpClient.newCall(request).execute()
             val responseBody = response.body?.string() ?: ""
             if (!response.isSuccessful) {
-                return@withContext Result.failure(Exception("HTTP ${response.code}: $responseBody"))
+                return@withContext Result.failure(Exception("云端同步失败，请稍后重试"))
             }
             val type = object : TypeToken<List<CloudProductDto>>() {}.type
             val list: List<CloudProductDto> = gson.fromJson(responseBody, type) ?: emptyList()
             Result.success(list)
-        } catch (e: Exception) {
-            Result.failure(e)
+        } catch (_: Exception) {
+            Result.failure(Exception("网络连接失败，请检查网络后重试"))
         }
     }
 }

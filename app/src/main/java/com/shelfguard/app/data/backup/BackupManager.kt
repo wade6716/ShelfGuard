@@ -129,7 +129,7 @@ class BackupManager @Inject constructor(
         inputStream: InputStream,
         onProgress: (String) -> Unit = {}
     ): RestoreReport = withContext(Dispatchers.IO) {
-        onProgress("正在解析备份数据包...")
+        onProgress("正在读取备份文件...")
 
         var manifest: BackupManifest? = null
         var payload: BackupPayload? = null
@@ -180,7 +180,7 @@ class BackupManager @Inject constructor(
             }
         }
 
-        onProgress("正在向本地数据库写入记录...")
+        onProgress("正在恢复商品与批次记录...")
         val restoredProducts = payload?.products ?: emptyList()
         val restoredBatches = payload?.batches ?: emptyList()
 

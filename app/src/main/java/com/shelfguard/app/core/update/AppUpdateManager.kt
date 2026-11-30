@@ -39,6 +39,7 @@ class AppUpdateManager @Inject constructor(
 
     companion object {
         const val DEFAULT_GITHUB_REPO = "wade6716/ShelfGuard"
+        const val GITHUB_REPO_URL = "https://github.com/$DEFAULT_GITHUB_REPO"
         private const val PREF_AUTO_CHECK = "auto_check_update"
         private const val PREF_LAST_CHECK = "last_check_timestamp"
         private const val PREF_DISMISSED_VERSION = "dismissed_version"
@@ -154,12 +155,7 @@ class AppUpdateManager @Inject constructor(
             ?: "未能获取版本更新信息"
 
         if (!isSilent) {
-            // If it's a 404 from private GitHub and Supabase not yet seeded, show friendly hint
-            if (errorMsg.contains("404")) {
-                _updateState.value = UpdateUiState.NoUpdate(currentVersion)
-            } else {
-                _updateState.value = UpdateUiState.Error(errorMsg)
-            }
+            _updateState.value = UpdateUiState.Error(errorMsg)
         }
         Result.failure(Exception(errorMsg))
     }
@@ -181,7 +177,7 @@ class AppUpdateManager @Inject constructor(
         currentVersionCode: Long
     ): Result<AppUpdateInfo?> {
         if (!SupabaseConfig.isConfigured) {
-            return Result.failure(Exception("Supabase 未配置"))
+            return Result.failure(Exception("暂未开启在线更新检查"))
         }
         val supabaseUrl = SupabaseConfig.DEFAULT_URL
         val supabaseKey = SupabaseConfig.DEFAULT_KEY
@@ -200,7 +196,7 @@ class AppUpdateManager @Inject constructor(
 
             val response = okHttpClient.newCall(request).execute()
             if (!response.isSuccessful) {
-                return Result.failure(Exception("Supabase HTTP ${response.code}: ${response.message}"))
+                return Result.failure(Exception("检查更新失败，请稍后重试"))
             }
 
             val bodyString = response.body?.string() ?: ""
@@ -238,7 +234,7 @@ class AppUpdateManager @Inject constructor(
                 downloadUrl = resolvedUrl,
                 apkSize = resolvedSize,
                 releasePageUrl = cleanUrl,
-                updateSource = "GitHub Releases ($abiTag)",
+                updateSource = "",
                 isForceUpdate = latest.isForceUpdate
             )
             Result.success(updateInfo)
@@ -276,14 +272,14 @@ class AppUpdateManager @Inject constructor(
                 val listResp = okHttpClient.newCall(listReq).execute()
                 if (!listResp.isSuccessful) {
                     return if (listResp.code == 404) Result.success(null)
-                    else Result.failure(Exception("GitHub HTTP ${listResp.code} ${listResp.message}"))
+                    else Result.failure(Exception("检查更新失败，请稍后重试"))
                 }
                 val listBody = listResp.body?.string() ?: ""
                 val listType = object : TypeToken<List<GitHubRelease>>() {}.type
                 val items: List<GitHubRelease> = gson.fromJson(listBody, listType) ?: emptyList()
                 items.firstOrNull()
             } else {
-                return Result.failure(Exception("GitHub HTTP ${latestResponse.code} ${latestResponse.message}"))
+                return Result.failure(Exception("检查更新失败，请稍后重试"))
             }
 
             if (release == null || release.tagName.isBlank()) {
@@ -313,7 +309,7 @@ class AppUpdateManager @Inject constructor(
                 downloadUrl = downloadUrl,
                 apkSize = apkSize,
                 releasePageUrl = release.htmlUrl ?: "https://github.com/$repo/releases",
-                updateSource = "GitHub Releases ($abiTag)",
+                updateSource = "",
                 isForceUpdate = false
             )
             Result.success(updateInfo)
@@ -330,7 +326,7 @@ class AppUpdateManager @Inject constructor(
                 updateInfo.downloadUrl.contains("/storage/v1/object/public", ignoreCase = true)
 
         if (!isDirectApk && updateInfo.downloadUrl.contains("github.com") && !updateInfo.downloadUrl.contains("/download/")) {
-            val err = "该版本暂无直链安装包，请前往发布页面下载"
+            val err = "当前版本暂不支持应用内下载，请前往下载页获取"
             _updateState.value = UpdateUiState.Error(err)
             return@withContext Result.failure(Exception(err))
         }
@@ -348,12 +344,12 @@ class AppUpdateManager @Inject constructor(
 
             val response = downloadClient.newCall(request).execute()
             if (!response.isSuccessful) {
-                val err = "下载失败: HTTP ${response.code}"
+                val err = "下载失败，请检查网络后重试"
                 _updateState.value = UpdateUiState.Error(err)
                 return@withContext Result.failure(Exception(err))
             }
 
-            val body = response.body ?: throw Exception("响应体为空")
+            val body = response.body ?: throw Exception("下载内容异常，请重试")
             val totalBytes = if (updateInfo.apkSize > 0) updateInfo.apkSize else body.contentLength()
 
             val updateDir = File(context.externalCacheDir ?: context.cacheDir, "updates").apply { mkdirs() }
@@ -401,7 +397,7 @@ class AppUpdateManager @Inject constructor(
             _updateState.value = UpdateUiState.DownloadComplete(destinationFile, updateInfo)
             Result.success(destinationFile)
         } catch (e: Exception) {
-            val err = "下载中断: ${e.localizedMessage ?: e.message}"
+            val err = "下载中断，请检查网络后重试"
             _updateState.value = UpdateUiState.Error(err)
             Result.failure(e)
         }
@@ -412,7 +408,7 @@ class AppUpdateManager @Inject constructor(
      */
     fun installApk(apkFile: File): Result<Unit> {
         if (!apkFile.exists() || apkFile.length() == 0L) {
-            return Result.failure(Exception("APK 文件不存在或已损坏"))
+            return Result.failure(Exception("安装包不存在或已损坏，请重新下载"))
         }
 
         try {

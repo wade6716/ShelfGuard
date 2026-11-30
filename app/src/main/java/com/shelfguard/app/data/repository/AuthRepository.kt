@@ -30,7 +30,7 @@ class AuthRepository @Inject constructor(
         displayName: String
     ): Result<AuthResponse> {
         val (url, key) = getSupabaseCredentials()
-            ?: return Result.failure(Exception("当前安装包未配置云端服务，请使用单机模式或参考文档自部署 Supabase"))
+            ?: return Result.failure(Exception("当前版本暂未开启云端服务，可直接使用本地模式"))
         val wasGuest = !userSessionManager.isLoggedIn()
         val result = authApi.registerStore(
             supabaseUrl = url,
@@ -68,7 +68,7 @@ class AuthRepository @Inject constructor(
         displayName: String
     ): Result<AuthResponse> {
         val (url, key) = getSupabaseCredentials()
-            ?: return Result.failure(Exception("当前安装包未配置云端服务，请使用单机模式或参考文档自部署 Supabase"))
+            ?: return Result.failure(Exception("当前版本暂未开启云端服务，可直接使用本地模式"))
         val wasGuest = !userSessionManager.isLoggedIn()
         val result = authApi.joinStore(
             supabaseUrl = url,
@@ -104,7 +104,7 @@ class AuthRepository @Inject constructor(
         password: String
     ): Result<AuthResponse> {
         val (url, key) = getSupabaseCredentials()
-            ?: return Result.failure(Exception("当前安装包未配置云端服务，请使用单机模式或参考文档自部署 Supabase"))
+            ?: return Result.failure(Exception("当前版本暂未开启云端服务，可直接使用本地模式"))
         val wasGuest = !userSessionManager.isLoggedIn()
         val result = authApi.login(
             supabaseUrl = url,

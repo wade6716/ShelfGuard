@@ -297,9 +297,9 @@ class ExpiryDashboardViewModel @Inject constructor(
             DailyExpiryCheckWorker.showNotification(context, totalUrgent)
 
             val msg = if (totalUrgent > 0 || yellow > 0) {
-                "巡检触发成功！检出下架 $red 件、临期 $orange 件、打折 $yellow 件，已发送系统通知。"
+                "巡检完成：需下架 $red 件、临期 $orange 件、打折 $yellow 件"
             } else {
-                "巡检触发成功！当前所有在架商品均在安全效期内，状态良好。"
+                "巡检完成：所有商品均在有效期内"
             }
             onResult(msg)
         }

@@ -45,9 +45,11 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items as lazyListItems
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Backspace
 import androidx.compose.material.icons.filled.CameraAlt
@@ -115,6 +117,7 @@ import com.shelfguard.app.data.local.entity.ProductEntity
 import com.shelfguard.app.data.local.entity.ShelfLifeUnit
 import com.shelfguard.app.ui.common.BarcodeTailText
 import com.shelfguard.app.ui.common.FullscreenImageViewerDialog
+import com.shelfguard.app.ui.common.InfoIconButton
 import com.shelfguard.app.ui.theme.ExpiredRed
 import com.shelfguard.app.ui.theme.ExpiredRedContainer
 import com.shelfguard.app.ui.theme.PromoAmberText
@@ -297,7 +300,7 @@ fun ScannerScreen(
                                 fontSize = 15.sp
                             )
                             Text(
-                                text = "开启相机可秒扫条码与包装日期；也可直接使用下方手动输条码录入",
+                                text = "开启相机即可扫码识别，也可点击下方手动输入",
                                 color = Color.LightGray,
                                 fontSize = 12.sp,
                                 textAlign = TextAlign.Center
@@ -685,7 +688,7 @@ fun ScannerScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "将商品包装正面置于镜头中，单指点击白色快门键",
+                            text = "对准商品正面，点击下方快门拍摄",
                             color = Color.LightGray,
                             fontSize = 12.sp
                         )
@@ -763,12 +766,6 @@ fun ScannerScreen(
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "毫秒级自动对焦扫码 · 盲打4位/6位秒入库",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color.Gray
                                     )
                                 }
                             }
@@ -877,7 +874,7 @@ fun ScannerScreen(
                                     }
                                     Spacer(modifier = Modifier.weight(1f))
                                     Text(
-                                        text = "请在下方单指点选该商品保质期 ➔",
+                                        text = "请在下方选择保质期",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -1035,7 +1032,7 @@ fun ScannerScreen(
                                             color = Color.Gray
                                         )
                                         val previewText = when {
-                                            uiState.typedDigits.isEmpty() -> "对准黄框 或 盲打4位/6位"
+                                            uiState.typedDigits.isEmpty() -> "对准黄框 或 输入4位/6位日期"
                                             uiState.typedDigits.length == 6 && uiState.typedDigits.startsWith("2") ->
                                                 "20${uiState.typedDigits.substring(0, 2)}-${uiState.typedDigits.substring(2, 4)}-${uiState.typedDigits.substring(4, 6)}"
                                             uiState.typedDigits.length == 4 && !uiState.typedDigits.startsWith("2") ->
@@ -1312,7 +1309,10 @@ private fun QuickEditProductMetaDialog(
         onDismissRequest = onDismiss,
         title = { Text("快速调整保质期与货架分区", fontWeight = FontWeight.Bold, fontSize = 16.sp) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(product.name, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
                 Text("货架分区:", fontSize = 12.sp, color = Color.Gray)
@@ -1339,7 +1339,8 @@ private fun QuickEditProductMetaDialog(
                     OutlinedTextField(
                         value = valueText,
                         onValueChange = { valueText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("保质期数值") },
+                        label = { Text("保质期") },
+                        placeholder = { Text("请输入数字") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -1454,7 +1455,7 @@ private fun IdleThumbActionZone(
         if (recentBatches.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    text = "对准商品条码直接扫码，或点击上方手动输入\n已归档商品将秒级唤起盲打键盘",
+                    text = "对准条码即可扫码，或点击上方手动输入",
                     textAlign = TextAlign.Center,
                     color = Color.Gray,
                     style = MaterialTheme.typography.bodySmall
@@ -1535,7 +1536,9 @@ private fun ManualBarcodeSearchDialog(
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it },
-                    placeholder = { Text("输入完整条码、后4位或品名", fontSize = 13.sp) },
+                    label = { Text("条码或品名") },
+                    placeholder = { Text("支持后4位搜索") },
+                    supportingText = { Text("可输入完整条码、后4位或商品名称") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     trailingIcon = {
                         if (input.isNotEmpty()) {
@@ -1598,14 +1601,24 @@ private fun ZonePickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("锁定当前理货分区", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "锁定分区后，接下来扫码新建的商品将自动归入该货架分区，便于巡检按区收货。",
-                    fontSize = 12.sp,
-                    color = Color.Gray
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("选择当前分区", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                InfoIconButton(
+                    title = "分区说明",
+                    message = "选择分区后，接下来扫码新建的商品会自动归入该分区，便于后续按区查看和巡检。"
                 )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1641,13 +1654,15 @@ private fun ZonePickerDialog(
                     OutlinedTextField(
                         value = customZone,
                         onValueChange = { customZone = it },
-                        placeholder = { Text("自定义货架名(如A区03架)", fontSize = 12.sp) },
+                        label = { Text("自定义分区") },
+                        placeholder = { Text("如 A区03架") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
                     Button(
                         onClick = { if (customZone.isNotBlank()) onSelectZone(customZone.trim()) },
-                        enabled = customZone.isNotBlank()
+                        enabled = customZone.isNotBlank(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Text("使用")
                     }
@@ -1673,11 +1688,16 @@ private fun CustomShelfLifeDialog(
         onDismissRequest = onDismiss,
         title = { Text("自定义商品保质期", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = valueText,
                     onValueChange = { valueText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("保质期数值 (例如 21, 45, 120)") },
+                    label = { Text("保质期数值") },
+                    placeholder = { Text("如 21、45、120") },
+                    supportingText = { Text("输入数字后在下方选择单位") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()

@@ -102,7 +102,7 @@ class CloudSyncWorker @AssistedInject constructor(
                 completedIds.addAll(upsertMutations.map { it.first })
             } else {
                 syncMutationDao.incrementRetryCounts(upsertMutations.map { it.first })
-                syncErrorMessage = pushRes.exceptionOrNull()?.message ?: "上传商品字典失败"
+                syncErrorMessage = pushRes.exceptionOrNull()?.message ?: "商品数据上传失败"
             }
         }
 
@@ -147,7 +147,7 @@ class CloudSyncWorker @AssistedInject constructor(
                 .putString("last_sync_error", syncErrorMessage)
                 .apply()
         } else {
-            val errMsg = pullRes.exceptionOrNull()?.message ?: "拉取门店字典失败"
+            val errMsg = pullRes.exceptionOrNull()?.message ?: "拉取云端数据失败"
             prefs.edit()
                 .putString("last_sync_error", syncErrorMessage.ifEmpty { errMsg })
                 .apply()
