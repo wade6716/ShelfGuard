@@ -7,6 +7,7 @@ import com.shelfguard.app.core.auth.UserSessionManager
 import com.shelfguard.app.core.config.ThresholdConfigManager
 import com.shelfguard.app.core.feedback.FeedbackManager
 import com.shelfguard.app.core.feedback.FeedbackMode
+import com.shelfguard.app.core.feedback.FeedbackSpeechFormatter
 import com.shelfguard.app.core.image.ImageStorageManager
 import com.shelfguard.app.core.util.BlindKeypadParser
 import com.shelfguard.app.core.util.CurrentDateProvider
@@ -765,7 +766,7 @@ class ScannerViewModel @Inject constructor(
                 feedbackManager.playSuccessCommit()
             }
             feedbackManager.speakCommitTier(
-                expirySpeechText = "${expiryDate.monthValue}月${expiryDate.dayOfMonth}日",
+                expirySpeechText = FeedbackSpeechFormatter.formatDateForSpeech(expiryDate, today),
                 tier = tier,
                 daysRemaining = daysRemaining
             )

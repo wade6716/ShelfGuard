@@ -191,6 +191,10 @@ class FeedbackManager @Inject constructor(
                 } catch (_: Throwable) {
                 }
                 if (selectBestChineseLanguage(engine)) {
+                    try {
+                        engine.setSpeechRate(FeedbackSpeechFormatter.DEFAULT_SPEECH_RATE)
+                    } catch (_: Throwable) {
+                    }
                     val flushText: String?
                     synchronized(ttsLock) {
                         isTtsReady = true

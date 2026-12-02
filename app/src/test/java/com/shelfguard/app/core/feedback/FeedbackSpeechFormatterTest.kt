@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 import java.util.Locale
 
 class FeedbackSpeechFormatterTest {
@@ -56,5 +57,40 @@ class FeedbackSpeechFormatterTest {
             "录入成功，警报，已过期",
             FeedbackSpeechFormatter.commitTierPrompt("5月18日", ExpiryCalculator.ExpiryTier.RED, -1)
         )
+    }
+
+    @Test
+    fun `formatDateForSpeech omits year for current year and announces year for non-current year`() {
+        val referenceDate = LocalDate.of(2026, 12, 2)
+
+        assertEquals(
+            "5月18日",
+            FeedbackSpeechFormatter.formatDateForSpeech(LocalDate.of(2026, 5, 18), referenceDate)
+        )
+        assertEquals(
+            "2027年5月18日",
+            FeedbackSpeechFormatter.formatDateForSpeech(LocalDate.of(2027, 5, 18), referenceDate)
+        )
+        assertEquals(
+            "2025年12月31日",
+            FeedbackSpeechFormatter.formatDateForSpeech(LocalDate.of(2025, 12, 31), referenceDate)
+        )
+        assertEquals(
+            "录入成功，2027年5月18日到期，合格",
+            FeedbackSpeechFormatter.commitTierPrompt(
+                expirySpeechText = FeedbackSpeechFormatter.formatDateForSpeech(
+                    LocalDate.of(2027, 5, 18),
+                    referenceDate
+                ),
+                tier = ExpiryCalculator.ExpiryTier.NORMAL,
+                daysRemaining = 532
+            )
+        )
+    }
+
+    @Test
+    fun `default speech rate is slightly faster than standard`() {
+        assertEquals(1.2f, FeedbackSpeechFormatter.DEFAULT_SPEECH_RATE, 0.001f)
+        assertTrue(FeedbackSpeechFormatter.DEFAULT_SPEECH_RATE > 1.0f)
     }
 }

@@ -1,6 +1,7 @@
 package com.shelfguard.app.core.feedback
 
 import com.shelfguard.app.core.util.ExpiryCalculator
+import java.time.LocalDate
 import java.util.Locale
 
 enum class TtsEngineStatus {
@@ -13,6 +14,8 @@ enum class TtsEngineStatus {
  * Pure formatting and locale/retry helpers for TTS voice feedback.
  */
 object FeedbackSpeechFormatter {
+
+    const val DEFAULT_SPEECH_RATE = 1.2f
 
     fun buildPreferredChineseLocales(defaultLocale: Locale = Locale.getDefault()): List<Locale> {
         return listOf(
@@ -43,6 +46,17 @@ object FeedbackSpeechFormatter {
     }
 
     fun ocrDateDetectedPrompt(): String = "识别成功，请确认日期"
+
+    fun formatDateForSpeech(
+        date: LocalDate,
+        referenceDate: LocalDate = LocalDate.now()
+    ): String {
+        return if (date.year != referenceDate.year) {
+            "${date.year}年${date.monthValue}月${date.dayOfMonth}日"
+        } else {
+            "${date.monthValue}月${date.dayOfMonth}日"
+        }
+    }
 
     fun commitTierPrompt(
         expirySpeechText: String,
